@@ -1,0 +1,48 @@
+appId: ru.tymas.open-code-studio
+productName: OpenCode Studio
+copyright: OpenCode Studio
+
+directories:
+  output: release
+
+files:
+  - dist/**/*
+  - server/**/*
+  - server.mjs
+  - electron/**/*
+  - app.ico
+  - package.json
+  - "!node_modules/**/*"
+
+extraResources:
+  - from: vendor/piper
+    to: voice/piper
+  - from: vendor/whisper
+    to: voice/whisper
+  - from: server/win-window.ps1
+    to: win-window.ps1
+
+asar: true
+compression: normal
+
+win:
+  icon: app.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenCode Studio
+  artifactName: OpenCode Studio Setup ${version}.exe
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - ru_RU
+
+portable:
+  artifactName: OpenCode Studio.exe

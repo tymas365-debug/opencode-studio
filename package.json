@@ -1,0 +1,46 @@
+{
+  "name": "opencode-studio",
+  "private": true,
+  "version": "1.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "start": "node server.mjs",
+    "start:prod": "npm run build && node server.mjs",
+    "test": "npm run build && playwright test",
+    "test:e2e": "playwright test",
+    "app": "electron .",
+    "dist": "npm run build && electron-builder --win nsis",
+    "distPortable": "npm run build && electron-builder --win portable",
+    "release": "npm run dist && node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.88.0",
+    "motion": "^15.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "description": "Локальный клиент к сервису OpenCode: чаты, инструменты, расход, голос",
+  "author": "tymas",
+  "main": "electron/main.mjs"
+}
