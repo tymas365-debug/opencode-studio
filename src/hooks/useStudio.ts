@@ -906,9 +906,9 @@ export function useStudio() {
   }, [])
 
   const replyPermission = useCallback(
-    async (request: PermissionRequest, decision: "once" | "always" | "reject") => {
+    async (request: PermissionRequest, decision: "once" | "always" | "reject", message?: string) => {
       try {
-        await api.replyPermission(request.sessionID, request.id, decision)
+        await api.replyPermission(request.sessionID, request.id, decision, message)
         setState((current) => ({
           ...current,
           permissions: current.permissions.filter((item) => item.id !== request.id),

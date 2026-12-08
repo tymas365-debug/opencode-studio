@@ -1,8 +1,20 @@
+import { useState } from "react"
 import { Check, Cpu, Sparkles } from "lucide-react"
+import type { ModelInfo } from "../lib/types"
 import type { Studio } from "../hooks/useStudio"
 import { compact } from "../lib/format"
 import { t } from "../lib/i18n"
 
+
+type SortKey = "name" | "context" | "price"
+
+function priceOf(model: ModelInfo): number {
+  return (model.cost?.[0]?.input ?? 0) + (model.cost?.[0]?.output ?? 0)
+}
+
+function isFree(model: ModelInfo): boolean {
+  return (model.cost?.[0]?.input ?? 0) === 0 && (model.cost?.[0]?.output ?? 0) === 0
+}
 
 export function ModelsView({
   studio,
@@ -14,10 +26,32 @@ export function ModelsView({
   onUse: (model: { id: string; providerID: string }) => void
 }) {
   const needle = query.trim().toLowerCase()
-  const models = studio.models.filter((model) => {
-    if (!needle) return true
-    return `${model.name} ${model.modelID} ${model.providerID}`.toLowerCase().includes(needle)
+  const [sort, setSort] = useState<SortKey>("name")
+  const [onlyTools, setOnlyTools] = useState(false)
+  const [onlyFree, setOnlyFree] = useState(false)
+
+  const filtered = studio.models.filter((model) => {
+    if (needle && !`${model.name} ${model.modelID} ${model.providerID}`.toLowerCase().includes(needle)) return false
+    if (onlyTools && !model.capabilities?.tools) return false
+    if (onlyFree && !isFree(model)) return false
+    return true
   })
+
+  const models = [...filtered].sort((a, b) => {
+    if (sort === "context") return (b.limit?.context ?? 0) - (a.limit?.context ?? 0)
+    if (sort === "price") return priceOf(a) - priceOf(b)
+    return (a.name || a.modelID).localeCompare(b.name || b.modelID)
+  })
+
+  const filters = [
+    { id: "tools", label: t("только с tools"), active: onlyTools, toggle: () => setOnlyTools((value) => !value) },
+    { id: "free", label: t("только бесплатные"), active: onlyFree, toggle: () => setOnlyFree((value) => !value) },
+  ]
+  const sorts: { id: SortKey; label: string }[] = [
+    { id: "name", label: t("имя") },
+    { id: "context", label: t("контекст") },
+    { id: "price", label: t("цена") },
+  ]
 
   const current = studio.activeSession?.model ?? studio.defaultModel
   const groups = new Map<string, typeof models>()
@@ -29,6 +63,43 @@ export function ModelsView({
 
   return (
     <div tabIndex={0} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
+      <div className="sticky top-0 z-10 -mx-6 mb-4 flex flex-wrap items-center gap-2 border-b border-line/60 bg-[#0b0910]/85 px-6 py-2.5 backdrop-blur-xl xl:-mx-8 xl:px-8">
+        <span className="eyebrow">{t("сортировка")}</span>
+        <div role="group" aria-label={t("сортировка")} className="flex overflow-hidden rounded-lg border border-line">
+          {sorts.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={sort === option.id}
+              onClick={() => setSort(option.id)}
+              className={`h-7 px-2.5 text-[11px] transition-colors ${
+                sort === option.id ? "bg-white/10 text-text" : "text-muted hover:text-text"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <span className="hairline h-px min-w-4 flex-1" />
+        {filters.map((filter) => (
+          <button
+            key={filter.id}
+            type="button"
+            aria-pressed={filter.active}
+            onClick={filter.toggle}
+            className={`h-7 rounded-lg border px-2 text-[11px] transition-colors ${
+              filter.active
+                ? "border-accent/40 bg-accent/10 text-accent"
+                : "border-line text-muted hover:text-text"
+            }`}
+          >
+            {filter.label}
+          </button>
+        ))}
+        <span className="font-mono text-[10.5px] text-faint">
+          {models.length}/{studio.models.length}
+        </span>
+      </div>
       {!studio.synced && (
         <div aria-hidden="true" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -119,8 +190,22 @@ export function ModelsView({
       ))}
 
       {models.length === 0 && (
-        <p className="py-16 text-center text-[13px] text-faint">
-          {t(" Ничего не нашлось. Модели подтягиваются из провайдеров OpenCode. ")}</p>
+        <div className="py-16 text-center">
+          <p className="text-[13px] text-faint">
+            {t(" Ничего не нашлось. Модели подтягиваются из провайдеров OpenCode. ")}</p>
+          {(onlyTools || onlyFree) && (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyTools(false)
+                setOnlyFree(false)
+              }}
+              className="mt-3 h-7 rounded-lg border border-line px-2.5 text-[11px] text-muted transition-colors hover:text-text"
+            >
+              {t("сбросить фильтры")}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

@@ -154,8 +154,28 @@ export interface UnlockResult {
   attemptsLeft?: number
 }
 
+export interface ConsoleChunk {
+  lines: { n: number; text: string }[]
+  next: number
+  status: string
+  tail: string
+  cwd: string
+}
+
+const jsonPost = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+})
+
 export const local = {
   state: () => call<LocalState>("/local/state"),
+  consoleStart: (cwd: string) =>
+    call<{ id: string; shell: string; cwd: string }>("/local/console/start", jsonPost({ cwd })),
+  consoleInput: (id: string, text: string) => call<{ ok: boolean }>("/local/console/input", jsonPost({ id, text })),
+  consoleOutput: (id: string, since: number) =>
+    call<ConsoleChunk>(`/local/console/output?id=${encodeURIComponent(id)}&since=${since}`),
+  consoleStop: (id: string) => call<{ ok: boolean }>("/local/console/stop", jsonPost({ id })),
   action: (action: "minimize" | "hide" | "show") =>
     call<{ action: string; windows: LocalWindow[] }>(`/local/windows/${action}`, { method: "POST" }),
   ensureService: () =>

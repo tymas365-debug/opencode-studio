@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Columns2, Columns3, FileDiff as FileDiffIcon, RefreshCw, ShieldQuestion, Sparkles, Target, Volume2 } from "lucide-react"
+import { Columns2, Columns3, FileDiff as FileDiffIcon, Minimize2, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import type { AssistantPart, MessageInfo, ModelRef, SessionInfo } from "../lib/types"
 import { Composer } from "../components/Composer"
+import { ConsolePanel } from "../components/ConsolePanel"
 import { DiffDrawer } from "../components/DiffDrawer"
 import { GoalBar } from "../components/GoalBar"
 import { GoalDialog } from "../components/GoalDialog"
@@ -18,6 +19,7 @@ import { BackgroundBar } from "../components/BackgroundBar"
 import { compact, relativeTime, elapsed } from "../lib/format"
 import { modelLabel } from "../lib/modelLabel"
 import { setSplitPane } from "../lib/activePane"
+import { setSplit, useSplit } from "../lib/split"
 import { hasPricing } from "../lib/cost"
 import { useTicker } from "../hooks/useTicker"
 import { queueCompose } from "../lib/composeQueue"
@@ -55,13 +57,9 @@ export function ChatsView({
   const [goalOpen, setGoalOpen] = useState(false)
   const [runOpen, setRunOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
-  const [splitID, setSplitID] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem("ocstudio.split")
-    } catch {
-      return null
-    }
-  })
+  const [consoleOpen, setConsoleOpen] = useState(false)
+  const [rejecting, setRejecting] = useState<{ id: string; reason: string } | null>(null)
+  const splitID = useSplit()
   const composerRef = useRef<HTMLDivElement>(null)
   const voice = useVoice()
   const { auto: voiceAuto, speak: voiceSpeak } = voice
@@ -72,6 +70,14 @@ export function ChatsView({
     () => new Map(studio.models.map((model) => [`${model.providerID}:${model.id}`, model.name || model.modelID])),
     [studio.models],
   )
+
+  // Context pressure drives the "compress" nudge: the same numbers the wheel shows.
+  const activeModel = useMemo(() => {
+    const ref = studio.activeSession?.model ?? studio.defaultModel
+    if (!ref) return studio.defaultModel
+    return studio.models.find((model) => model.id === ref.id && model.providerID === ref.providerID) ?? studio.defaultModel
+  }, [studio.activeSession?.model, studio.defaultModel, studio.models])
+  const contextLimit = activeModel?.limit?.context ?? 0
 
   useEffect(() => {
     const element = scroller.current
@@ -136,6 +142,11 @@ export function ChatsView({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "`") {
+        event.preventDefault()
+        setConsoleOpen((value) => !value)
+        return
+      }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "l") {
         event.preventDefault()
         speakLast.current()
@@ -198,17 +209,8 @@ export function ChatsView({
   }
 
   useEffect(() => {
-    try {
-      if (splitID) window.localStorage.setItem("ocstudio.split", splitID)
-      else window.localStorage.removeItem("ocstudio.split")
-    } catch {
-      /* private mode */
-    }
-  }, [splitID])
-
-  useEffect(() => {
-    if (splitID && !studio.sessions.some((session) => session.id === splitID)) setSplitID(null)
-    if (splitID && splitID === studio.activeID) setSplitID(null)
+    if (splitID && !studio.sessions.some((session) => session.id === splitID)) setSplit(null)
+    if (splitID && splitID === studio.activeID) setSplit(null)
   }, [splitID, studio.sessions, studio.activeID])
 
   const splitSession = splitID ? studio.sessions.find((session) => session.id === splitID) ?? null : null
@@ -339,7 +341,7 @@ export function ChatsView({
 
           <button
             type="button"
-            onClick={() => (splitSession ? setSplitID(null) : setSplitOpen(true))}
+            onClick={() => (splitSession ? setSplit(null) : setSplitOpen(true))}
             title={splitSession ? t("Закрыть вторую сессию") : t("Вторая сессия рядом")}
             aria-label={splitSession ? t("Закрыть вторую сессию") : t("Вторая сессия рядом")}
             className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
@@ -361,6 +363,22 @@ export function ChatsView({
           >
             <FileDiffIcon size={13} />
             <span className="hidden sm:inline">{t("диф")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConsoleOpen((value) => !value)}
+            title={t("Консоль · Ctrl+`")}
+            aria-label={t("Консоль")}
+            aria-pressed={consoleOpen}
+            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
+              consoleOpen
+                ? "border-accent/35 bg-accent/10 text-accent hover:bg-accent/15"
+                : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
+            }`}
+          >
+            <Terminal size={13} />
+            <span className="hidden sm:inline">{t("консоль")}</span>
           </button>
 
           <button
@@ -388,6 +406,22 @@ export function ChatsView({
             <Target size={13} />
             <span className="hidden sm:inline">{t("цель")}</span>
           </button>
+
+          {studio.activeID && contextLimit > 0 && contextUsed / contextLimit >= 0.8 && (
+            <button
+              type="button"
+              onClick={() => studio.activeID && void studio.compactSession(studio.activeID)}
+              title={t("Контекст заполнен на {n}% — сжать историю, чтобы ответы не обрезались", {
+                n: Math.round((contextUsed / contextLimit) * 100),
+              })}
+              aria-label={t("Сжать контекст")}
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-warn/40 bg-warn/10 px-2 text-[11px] text-warn transition-colors hover:bg-warn/15"
+            >
+              <Minimize2 size={13} />
+              <span className="hidden sm:inline">{t("сжать")}</span>
+              <span className="font-mono text-[10.5px]">{Math.round((contextUsed / contextLimit) * 100)}%</span>
+            </button>
+          )}
 
           <SessionMenu
             session={studio.activeSession}
@@ -541,7 +575,48 @@ export function ChatsView({
                     className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
                   >
                     {t(" Отклонить ")}</button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRejecting(
+                        rejecting?.id === request.id ? null : { id: request.id, reason: "" },
+                      )
+                    }
+                    aria-expanded={rejecting?.id === request.id}
+                    className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
+                  >
+                    {t("С причиной")}
+                  </button>
                 </div>
+                {rejecting?.id === request.id && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <input
+                      autoFocus
+                      value={rejecting.reason}
+                      onChange={(event) => setRejecting({ id: request.id, reason: event.target.value })}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault()
+                          void studio.replyPermission(request, "reject", rejecting.reason)
+                          setRejecting(null)
+                        }
+                      }}
+                      placeholder={t("Что не так — агент прочитает это как замечание")}
+                      aria-label={t("Причина отказа")}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-white/[0.04] px-2.5 text-[11.5px] text-text outline-none placeholder:text-faint focus:border-accent/60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void studio.replyPermission(request, "reject", rejecting.reason)
+                        setRejecting(null)
+                      }}
+                      className="h-8 shrink-0 rounded-lg bg-bad/90 px-3 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90"
+                    >
+                      {t("Отклонить с причиной")}
+                    </button>
+                  </div>
+                )}
                 <p id={`perm-${request.id}-scope`} className="mt-1.5 text-[10.5px] leading-relaxed text-faint">
                   {t("«Всегда» разрешает этот инструмент до конца сессии — при следующем запуске сессии решение спросят снова.")}
                 </p>
@@ -551,6 +626,9 @@ export function ChatsView({
         )}
 
         <div ref={composerRef}>
+          {consoleOpen && (
+            <ConsolePanel directory={studio.directory} onClose={() => setConsoleOpen(false)} />
+          )}
           {goal && (
             <GoalBar
               goal={goal}
@@ -589,11 +667,11 @@ export function ChatsView({
         <SecondaryPane
           session={splitSession}
           studio={studio}
-          onClose={() => setSplitID(null)}
+          onClose={() => setSplit(null)}
           onPromote={() => {
             const previous = studio.activeID
             studio.selectSession(splitSession.id)
-            setSplitID(previous ?? null)
+            setSplit(previous ?? null)
           }}
         />
       )}
@@ -627,7 +705,7 @@ export function ChatsView({
         onClose={() => setSplitOpen(false)}
         sessions={studio.sessions}
         activeID={studio.activeID}
-        onPick={(id) => setSplitID(id)}
+        onPick={(id) => setSplit(id)}
       />
 
       <DiffDrawer

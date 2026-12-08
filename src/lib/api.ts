@@ -139,10 +139,10 @@ export const api = {
     request<{ data: unknown }>(`/api/experimental/session/${sessionID}/export?sanitize=true`),
   fsList: (path: string) =>
     request<{ data: { path: string; type: string }[] }>(`/api/fs/list?path=${encodeURIComponent(path)}`),
-  replyPermission: (sessionID: string, requestID: string, decision: "once" | "always" | "reject") =>
+  replyPermission: (sessionID: string, requestID: string, decision: "once" | "always" | "reject", message?: string) =>
     request<unknown>(`/api/session/${sessionID}/permission/${requestID}/reply`, {
       method: "POST",
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify(message?.trim() ? { decision, message: message.trim() } : { decision }),
     }),
   pendingPermissions: () => request<PermissionRequestList>("/api/permission/request"),
 }

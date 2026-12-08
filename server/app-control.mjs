@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { readService } from "./opencode-proxy.mjs"
+import { readShell, startShell, stopShell, writeShell } from "./console.mjs"
 
 /** Local, machine-only controls for the app shell: find/minimize/hide the
  * OpenCode desktop window and start the background service when nothing is
@@ -582,6 +583,42 @@ export function localApi() {
           issues: environmentIssues({ cli, service, healthy }),
           windows,
         })
+      }
+
+      if (url === "/local/console/start" && req.method === "POST") {
+        let cwd = process.cwd()
+        try {
+          const body = JSON.parse(await readBody(req))
+          cwd = safeDirectory(body?.cwd) || cwd
+        } catch {
+          /* default directory */
+        }
+        return json(res, 200, startShell({ cwd }))
+      }
+
+      if (url === "/local/console/input" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, writeShell(String(body?.id || ""), String(body?.text ?? "")))
+        } catch {
+          return json(res, 400, { ok: false, error: "bad request" })
+        }
+      }
+
+      if (url === "/local/console/output" && req.method === "GET") {
+        const query = new URL(req.url || "/", "http://local").searchParams
+        const payload = readShell(String(query.get("id") || ""), Number(query.get("since") || 0) || 0)
+        if (!payload) return json(res, 404, { error: "unknown console" })
+        return json(res, 200, payload)
+      }
+
+      if (url === "/local/console/stop" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, stopShell(String(body?.id || "")))
+        } catch {
+          return json(res, 400, { ok: false, error: "bad request" })
+        }
       }
 
       if (url === "/local/update" && req.method === "GET") {

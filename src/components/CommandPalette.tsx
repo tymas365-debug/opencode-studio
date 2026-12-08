@@ -13,12 +13,17 @@ import {
   Activity,
   Columns2,
   Columns3,
+  Minimize2,
+  Pause,
+  Play,
+  Square,
   Target,
 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import type { ViewID } from "./Rail"
 import { Overlay } from "./Overlay"
 import { queueCompose } from "../lib/composeQueue"
+import { setSplit, useSplit } from "../lib/split"
 import { queueSkill } from "../lib/skillQueue"
 import { relativeTime } from "../lib/format"
 import { t } from "../lib/i18n"
@@ -85,6 +90,30 @@ export function CommandPalette({
   const list = useRef<HTMLDivElement>(null)
   const { sessions, commands, skills, models, activeID, selectSession, createSession, switchModel } = studio
 
+  // Palette actions follow the live state: a running goal offers pause, a running
+  // run offers stop, and a nearly full context offers compaction — instead of
+  // always launching the same dialog.
+  const activeGoal = activeID ? studio.goals[activeID] : undefined
+  const goalLive = activeGoal?.status === "active" || activeGoal?.status === "paused"
+  const goalPaused = activeGoal?.status === "paused"
+  const splitID = useSplit()
+  const runBusy = studio.runs.some((run) =>
+    run.items.some((item) => {
+      const entry = studio.activity[item.sessionID]
+      return entry?.status === "busy" || entry?.status === "retry"
+    }),
+  )
+  const lastAssistant = [...studio.messages].reverse().find((message) => message.type === "assistant" && message.tokens)
+  const contextUsed = lastAssistant?.tokens
+    ? (lastAssistant.tokens.input ?? 0) + (lastAssistant.tokens.cache?.read ?? 0)
+    : 0
+  const modelRef = lastAssistant?.model ?? studio.activeSession?.model ?? studio.defaultModel
+  const activeModel = modelRef
+    ? studio.models.find((model) => model.id === modelRef.id && model.providerID === modelRef.providerID) ??
+      studio.defaultModel
+    : studio.defaultModel
+  const contextRatio = activeModel?.limit?.context ? contextUsed / activeModel.limit.context : 0
+
   useEffect(() => {
     if (!open) return
     setQuery("")
@@ -125,39 +154,84 @@ export function CommandPalette({
       {
         id: "action-split",
         section: t("действия"),
-        label: t("вторая сессия рядом"),
-        hint: t("сплит"),
+        label: splitID ? t("Закрыть вторую сессию") : t("вторая сессия рядом"),
+        hint: splitID ? t("вторая панель закроется") : t("сплит"),
         icon: Columns2,
         run: () => {
           onView("chats")
           onClose()
+          if (splitID) {
+            setSplit(null)
+            return
+          }
           window.setTimeout(onSplit, 120)
         },
       },
       {
         id: "action-run",
         section: t("действия"),
-        label: t("мультизапуск"),
-        hint: t("одна задача — несколько моделей"),
-        icon: Columns3,
+        label: runBusy ? t("Остановить прогон") : t("мультизапуск"),
+        hint: runBusy ? t("все модели разом") : t("одна задача — несколько моделей"),
+        icon: runBusy ? Square : Columns3,
         run: () => {
           onView("chats")
           onClose()
+          if (runBusy) {
+            for (const run of studio.runs) void studio.stopRun(run.id)
+            return
+          }
           window.setTimeout(onRun, 120)
         },
       },
       {
         id: "action-goal",
         section: t("действия"),
-        label: t("цель сессии"),
+        label: goalLive ? (goalPaused ? t("Продолжить цель") : t("Пауза цели")) : t("цель сессии"),
         hint: t("цикл до готово"),
-        icon: Target,
+        icon: goalLive ? (goalPaused ? Play : Pause) : Target,
         run: () => {
           onView("chats")
           onClose()
+          if (goalLive && activeID) {
+            if (goalPaused) studio.resumeGoal(activeID)
+            else studio.pauseGoal(activeID)
+            return
+          }
           window.setTimeout(onGoal, 120)
         },
       },
+      ...(goalLive && activeID
+        ? [
+            {
+              id: "action-goal-stop",
+              section: t("действия"),
+              label: t("Остановить цель"),
+              hint: t("прервать цикл"),
+              icon: Square,
+              run: () => {
+                studio.stopGoal(activeID)
+                onView("chats")
+                onClose()
+              },
+            } satisfies Item,
+          ]
+        : []),
+      ...(activeID && contextRatio >= 0.8
+        ? [
+            {
+              id: "action-compact",
+              section: t("действия"),
+              label: t("Сжать контекст"),
+              hint: `${Math.round(contextRatio * 100)}%`,
+              icon: Minimize2,
+              run: () => {
+                onView("chats")
+                onClose()
+                void studio.compactSession(activeID)
+              },
+            } satisfies Item,
+          ]
+        : []),
       { id: "view-overview", section: t("действия"), label: t("Обзор"), icon: LayoutDashboard, run: go("overview") },
       { id: "view-usage", section: t("действия"), label: t("Расход"), icon: Activity, run: go("usage") },
       { id: "view-models", section: t("действия"), label: t("Модели"), icon: Cpu, run: go("models") },
@@ -224,7 +298,25 @@ export function CommandPalette({
     }))
 
     return [...actions, ...sessionItems, ...commandItems, ...skillItems, ...modelItems]
-  }, [activeID, commands, createSession, models, onClose, onComposeFocus, onDiff, onGoal, onRun, onSplit, onView, selectSession, sessions, skills, studio.status, switchModel])
+  }, [
+    activeID,
+    commands,
+    createSession,
+    models,
+    onClose,
+    onComposeFocus,
+    onDiff,
+    onGoal,
+    onRun,
+    onSplit,
+    onView,
+    selectSession,
+    sessions,
+    skills,
+    splitID,
+    studio,
+    switchModel,
+  ])
 
   const results = useMemo(() => {
     if (!query.trim()) {

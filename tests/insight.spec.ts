@@ -127,6 +127,12 @@ test.describe("attention and insight", () => {
     await expect(page.getByRole("button", { name: "Open in the main pane" })).toBeVisible()
     await expect(page.getByRole("log")).toHaveCount(2)
 
+    // The palette follows the live mode: with a split open the same action closes it.
+    await page.keyboard.press("Control+k")
+    const palette = page.getByRole("dialog", { name: "Command palette" })
+    await expect(palette.getByRole("option", { name: /Close the second session/ })).toBeVisible()
+    await page.keyboard.press("Escape")
+
     await page.getByRole("button", { name: "Close the pane" }).click()
     await expect(page.getByRole("log")).toHaveCount(1)
   })
