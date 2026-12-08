@@ -1,14 +1,12 @@
-import { useEffect, useRef } from "react"
+import { useEffect } from "react"
 
 interface Cap {
-  el: Element
-  scroller: HTMLElement | null
+  host: HTMLElement
+  canvas: HTMLCanvasElement
+  ctx: CanvasRenderingContext2D
   left: number
   top: number
   width: number
-  height: number
-  clipTop: number
-  clipBottom: number
   step: number
   heights: number[]
   targets: number[]
@@ -17,6 +15,7 @@ interface Cap {
 }
 
 interface Crumb {
+  cap: Cap
   x: number
   y: number
   vx: number
@@ -28,28 +27,27 @@ interface Crumb {
 }
 
 const BULBS = ["#ff5d6c", "#ffd166", "#4fd1c5", "#ffb703"]
+// The canvas starts above the panel so the drift can rise over the edge.
+const PAD = 14
+const HEIGHT = 150
+const BASE = PAD + 6
 
 /**
  * Snow that settles on the top edge of every glass panel.
- * Moving the pointer through it wipes the drift and knocks crumbs off the ledge;
- * a small garland lies along the same edge and lights up as the pointer passes.
+ *
+ * One canvas per panel, appended inside it, instead of one full-screen overlay:
+ * the drift then shares the panel's stacking context, so tooltips and popovers
+ * opened from that panel stay above the snow, and the cap is clipped by the
+ * panel's own rounded shape.
  */
 export function SnowTops() {
-  const ref = useRef<HTMLCanvasElement>(null)
-
   useEffect(() => {
-    const canvas = ref.current
-    if (!canvas) return
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-
     const caps: Cap[] = []
     const crumbs: Crumb[] = []
-    const puffs: { x: number; y: number; r: number; life: number; max: number }[] = []
+    const puffs: { cap: Cap; x: number; y: number; r: number; life: number; max: number }[] = []
     const pointer = { x: -9999, y: -9999, vx: 0, vy: 0 }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    let width = 0
-    let height = 0
+    const restored: { host: HTMLElement; position: string }[] = []
     let raf = 0
     let last = 0
     let timer = 0
@@ -59,48 +57,19 @@ export function SnowTops() {
     let signature = ""
     let layoutDirty = true
 
-    // Panels inside a scrolling view move with it: caps must follow the same
-    // container and disappear once the panel edge is clipped by it.
-    const scrollerFor = (el: Element): HTMLElement | null => {
-      let node = el.parentElement
-      while (node) {
-        const style = getComputedStyle(node)
-        if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) return node
-        node = node.parentElement
-      }
-      return null
-    }
+    const dpr = () => Math.min(1.5, window.devicePixelRatio || 1)
 
-    const updateClip = (cap: Cap) => {
-      if (!cap.scroller) {
-        cap.clipTop = 0
-        cap.clipBottom = height
-        return
-      }
-      const rect = cap.scroller.getBoundingClientRect()
-      cap.clipTop = Math.max(0, rect.top)
-      cap.clipBottom = Math.min(height, rect.bottom)
-    }
+    const surface = (cap: Cap, index: number) => BASE - cap.heights[index]
 
-    const syncRects = () => {
-      for (const cap of caps) {
-        const rect = cap.el.getBoundingClientRect()
-        cap.left = rect.left
-        cap.top = rect.top
-        cap.width = rect.width
-        cap.height = rect.height
-        updateClip(cap)
-      }
-    }
-
-    const build = (el: Element, rect: DOMRect, previous?: Cap): Cap => {
+    const waves = (width: number, previous?: Cap) => {
       const step = 7
-      const count = Math.max(4, Math.ceil(rect.width / step) + 1)
+      const count = Math.max(4, Math.ceil(width / step) + 1)
       const heights: number[] = []
       const targets: number[] = []
       const lit: number[] = []
       const phase = Math.random() * Math.PI * 2
       const reuse = previous && previous.heights.length === count ? previous.heights : null
+      const reuseLit = previous && previous.lit.length === count ? previous.lit : null
       for (let index = 0; index < count; index++) {
         const wave =
           7.6 +
@@ -111,54 +80,98 @@ export function SnowTops() {
         const target = Math.max(0.3, Math.min(15, wave) * (0.3 + 0.7 * edge))
         targets.push(target)
         heights.push(reuse ? (reuse[index] ?? target) : target * (0.3 + Math.random() * 0.7))
-        lit.push(0)
+        lit.push(reuseLit?.[index] ?? 0)
       }
-      const cap: Cap = {
-        el,
-        scroller: scrollerFor(el),
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-        clipTop: 0,
-        clipBottom: height,
-        step,
-        heights,
-        targets,
-        lit,
-        phase,
+      return { step, heights, targets, lit, phase }
+    }
+
+    const build = (host: HTMLElement, width: number, previous?: Cap): Cap => {
+      const { step, heights, targets, lit, phase } = waves(width, previous)
+      const canvas = document.createElement("canvas")
+      canvas.setAttribute("aria-hidden", "true")
+      Object.assign(canvas.style, {
+        position: "absolute",
+        left: "0",
+        top: `${-PAD}px`,
+        width: "100%",
+        height: `${HEIGHT}px`,
+        pointerEvents: "none",
+        zIndex: "1",
+        borderRadius: "inherit",
+      })
+      const ratio = dpr()
+      canvas.width = Math.max(1, Math.floor(width * ratio))
+      canvas.height = Math.floor(HEIGHT * ratio)
+      const ctx = canvas.getContext("2d")
+      if (!ctx) {
+        canvas.remove()
+        throw new Error("no 2d context")
       }
-      updateClip(cap)
-      return cap
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      host.appendChild(canvas)
+
+      return { host, canvas, ctx, left: 0, top: 0, width, step, heights, targets, lit, phase }
+    }
+
+    const resizeCap = (cap: Cap, width: number) => {
+      const ratio = dpr()
+      cap.width = width
+      cap.canvas.width = Math.max(1, Math.floor(width * ratio))
+      cap.canvas.height = Math.floor(HEIGHT * ratio)
+      cap.ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    }
+
+    const sync = () => {
+      for (const cap of caps) {
+        const rect = cap.host.getBoundingClientRect()
+        cap.left = rect.left
+        cap.top = rect.top
+      }
     }
 
     const refresh = () => {
       const found = Array.from(document.querySelectorAll(".glass"))
-      const next: Cap[] = []
+      const keep = new Set<Element>()
       for (const el of found) {
+        if (!(el instanceof HTMLElement)) continue
         if (el.closest("[data-no-snow]")) continue
         const rect = el.getBoundingClientRect()
         if (rect.width < 90 || rect.height < 46) continue
-        if (rect.bottom < -60 || rect.top > height + 60) continue
-        const existing = caps.find((cap) => cap.el === el)
-        if (existing && Math.abs(existing.width - rect.width) < 5) {
-          existing.left = rect.left
-          existing.top = rect.top
-          existing.width = rect.width
-          existing.height = rect.height
-          existing.scroller = scrollerFor(el)
-          updateClip(existing)
-          next.push(existing)
-        } else {
-          next.push(build(el, rect, existing))
-        }
-      }
-      caps.length = 0
-      caps.push(...next)
+        if (rect.bottom < -60 || rect.top > window.innerHeight + 60) continue
+        keep.add(el)
 
-      // Repaint only when the panels actually moved: scrolling and resizing count,
-      // an idle timer tick does not.
-      const key = next.map((cap) => `${Math.round(cap.left)},${Math.round(cap.top)},${Math.round(cap.width)}`).join("|")
+        let cap = caps.find((entry) => entry.host === el)
+        if (!cap) {
+          const position = getComputedStyle(el).position
+          if (position === "static") {
+            restored.push({ host: el, position })
+            el.style.position = "relative"
+          }
+          try {
+            cap = build(el, rect.width)
+            caps.push(cap)
+          } catch {
+            continue
+          }
+        } else if (Math.abs(cap.width - rect.width) >= 5) {
+          resizeCap(cap, rect.width)
+          const rebuilt = waves(rect.width, cap)
+          cap.heights = rebuilt.heights
+          cap.targets = rebuilt.targets
+          cap.lit = rebuilt.lit
+        }
+        cap.left = rect.left
+        cap.top = rect.top
+      }
+
+      // Panels that went away take their canvas with them; drop the records.
+      for (let index = caps.length - 1; index >= 0; index -= 1) {
+        if (keep.has(caps[index].host)) continue
+        caps[index].canvas.remove()
+        caps.splice(index, 1)
+      }
+
+      const key = caps.map((cap) => `${Math.round(cap.left)},${Math.round(cap.top)},${Math.round(cap.width)}`).join("|")
       if (key !== signature) {
         signature = key
         layoutDirty = true
@@ -167,26 +180,11 @@ export function SnowTops() {
       }
     }
 
-    const resize = () => {
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1)
-      width = window.innerWidth
-      height = window.innerHeight
-      canvas.width = Math.floor(width * dpr)
-      canvas.height = Math.floor(height * dpr)
-      canvas.style.width = `${width}px`
-      canvas.style.height = `${height}px`
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      refresh()
-      if (reduce) render()
-    }
-
-    const BASE = 6
-    const surface = (cap: Cap, index: number) => cap.top + BASE - cap.heights[index]
-
-    const crumb = (x: number, y: number, power: number) => {
+    const crumb = (cap: Cap, x: number, y: number, power: number) => {
       if (crumbs.length > 380) crumbs.shift()
       const life = 0.6 + Math.random() * 0.6
       crumbs.push({
+        cap,
         x: x + (Math.random() - 0.5) * 6,
         y: y + Math.random() * 2.6,
         vx: power * 1.5 + (Math.random() - 0.5) * 52,
@@ -198,22 +196,27 @@ export function SnowTops() {
       })
     }
 
+    const localX = (cap: Cap, clientX: number) => clientX - cap.left
+    const localY = (cap: Cap, clientY: number) => clientY - cap.top + PAD
+    const within = (cap: Cap, x: number, y: number) => x >= -18 && x <= cap.width + 18 && y >= -32 && y <= HEIGHT
+
     const erode = (dt: number) => {
       if (pointer.x < -1000) return false
       const motion = Math.min(1.8, Math.hypot(pointer.vx, pointer.vy) / 4)
       if (motion < 0.15) return false
       let bitten = false
       for (const cap of caps) {
-        if (pointer.x < cap.left - 36 || pointer.x > cap.left + cap.width + 36) continue
-        if (pointer.y < cap.top - 46 || pointer.y > cap.top + 26) continue
+        const x = localX(cap, pointer.x)
+        const y = localY(cap, pointer.y)
+        if (!within(cap, x, y)) continue
         const reach = 36
-        const from = Math.max(0, Math.floor((pointer.x - reach - cap.left) / cap.step))
-        const to = Math.min(cap.heights.length - 1, Math.ceil((pointer.x + reach - cap.left) / cap.step))
+        const from = Math.max(0, Math.floor((x - reach) / cap.step))
+        const to = Math.min(cap.heights.length - 1, Math.ceil((x + reach) / cap.step))
         let budget = 14
         for (let index = from; index <= to && budget > 0; index++) {
-          const x = cap.left + index * cap.step
-          const y = surface(cap, index)
-          const distance = Math.hypot(x - pointer.x, (y - pointer.y) * 1.5)
+          const cx = (index + 0.5) * cap.step
+          const cy = surface(cap, index)
+          const distance = Math.hypot(cx - x, (cy - y) * 1.5)
           if (distance > reach) continue
           const strength = (1 - distance / reach) * motion
           const bite = Math.min(cap.heights[index], 380 * strength * dt)
@@ -221,12 +224,12 @@ export function SnowTops() {
           cap.heights[index] -= bite
           bitten = true
           if (Math.random() < strength * bite * 0.9) {
-            crumb(x, y, (x - pointer.x) * 1.7)
+            crumb(cap, cx, cy, (cx - x) * 1.7)
             budget -= 1
           }
           if (Math.random() < strength * dt * 12) {
             if (puffs.length > 60) puffs.shift()
-            puffs.push({ x, y, r: 4 + Math.random() * 6, life: 0.35, max: 0.35 })
+            puffs.push({ cap, x: cx, y: cy, r: 4 + Math.random() * 6, life: 0.35, max: 0.35 })
           }
         }
       }
@@ -234,29 +237,31 @@ export function SnowTops() {
     }
 
     const traceEdge = (cap: Cap) => {
+      const ctx = cap.ctx
       const count = cap.heights.length
       ctx.beginPath()
-      ctx.moveTo(cap.left, surface(cap, 0))
+      ctx.moveTo(0, surface(cap, 0))
       for (let index = 1; index < count - 1; index++) {
-        const x = cap.left + (index + 0.5) * cap.step
+        const x = (index + 0.5) * cap.step
         const y = (surface(cap, index) + surface(cap, index + 1)) / 2
-        ctx.quadraticCurveTo(cap.left + index * cap.step, surface(cap, index), x, y)
+        ctx.quadraticCurveTo(index * cap.step, surface(cap, index), x, y)
       }
-      ctx.lineTo(cap.left + (count - 1) * cap.step, surface(cap, count - 1))
+      ctx.lineTo((count - 1) * cap.step, surface(cap, count - 1))
     }
 
     const traceCap = (cap: Cap, base: number) => {
       traceEdge(cap)
-      ctx.lineTo(cap.left + (cap.heights.length - 1) * cap.step, base)
-      ctx.lineTo(cap.left, base)
-      ctx.closePath()
+      cap.ctx.lineTo((cap.heights.length - 1) * cap.step, base)
+      cap.ctx.lineTo(0, base)
+      cap.ctx.closePath()
     }
 
     const drawCap = (cap: Cap) => {
-      if (cap.top < cap.clipTop - 0.6 || cap.top > cap.clipBottom + 0.6) return
-      const base = cap.top + BASE
-      const left = cap.left + 4
-      const right = cap.left + cap.width - 4
+      const ctx = cap.ctx
+      ctx.clearRect(0, 0, cap.width, HEIGHT)
+      const base = BASE
+      const left = 4
+      const right = cap.width - 4
       if (right - left < 10) return
 
       let peak = 0
@@ -286,9 +291,8 @@ export function SnowTops() {
         ctx.lineWidth = 1.1
         ctx.stroke()
 
-        // a light scatter of loose crystals keeps the drift from reading as a solid bar
         for (let index = 2; index < cap.heights.length - 2; index += 7) {
-          const x = cap.left + index * cap.step
+          const x = index * cap.step
           const y = surface(cap, index) - 1.2
           ctx.beginPath()
           ctx.arc(x, y, 0.55 + (index % 3) * 0.2, 0, Math.PI * 2)
@@ -304,10 +308,9 @@ export function SnowTops() {
       const count = Math.max(2, Math.round(span / 54) + 1)
       const anchors: { x: number; y: number }[] = []
       for (let index = 0; index < count; index++) {
-        const x = cap.left + padding + (span * index) / (count - 1)
-        const sample = Math.max(0, Math.min(cap.heights.length - 1, Math.round((x - cap.left) / cap.step)))
-        const sway = 0
-        anchors.push({ x, y: surface(cap, sample) - 2.3 + sway })
+        const x = padding + (span * index) / (count - 1)
+        const sample = Math.max(0, Math.min(cap.heights.length - 1, Math.round(x / cap.step)))
+        anchors.push({ x, y: surface(cap, sample) - 2.3 })
         if (cap.lit[index] === undefined) cap.lit[index] = 0
       }
 
@@ -347,11 +350,11 @@ export function SnowTops() {
       }
     }
 
-    const render = () => {
-      ctx.clearRect(0, 0, width, height)
-      for (const cap of caps) drawCap(cap)
+    const renderCrumbs = (cap: Cap) => {
+      const ctx = cap.ctx
       for (let index = puffs.length - 1; index >= 0; index--) {
         const puff = puffs[index]
+        if (puff.cap !== cap) continue
         const fade = Math.max(0, puff.life / puff.max)
         const cloud = ctx.createRadialGradient(puff.x, puff.y, 0, puff.x, puff.y, puff.r * (2.2 - fade))
         cloud.addColorStop(0, `rgba(255, 255, 255, ${0.2 * fade})`)
@@ -362,11 +365,19 @@ export function SnowTops() {
         ctx.fill()
       }
       for (const item of crumbs) {
+        if (item.cap !== cap) continue
         const alpha = Math.min(1, item.life / (item.max * 0.7))
         ctx.beginPath()
         ctx.arc(item.x, item.y, item.r, 0, Math.PI * 2)
         ctx.fillStyle = item.gold ? `rgba(255, 209, 102, ${alpha})` : `rgba(240, 248, 255, ${alpha})`
         ctx.fill()
+      }
+    }
+
+    const render = () => {
+      for (const cap of caps) {
+        drawCap(cap)
+        renderCrumbs(cap)
       }
     }
 
@@ -376,7 +387,7 @@ export function SnowTops() {
       last = now
 
       if (layoutDirty) {
-        syncRects()
+        sync()
         layoutDirty = false
         dirty = true
       }
@@ -399,7 +410,7 @@ export function SnowTops() {
         item.x += item.vx * dt
         item.y += item.vy * dt
         item.life -= dt
-        if (item.life <= 0 || item.y > height + 24) crumbs.splice(index, 1)
+        if (item.life <= 0 || item.y > HEIGHT + 24) crumbs.splice(index, 1)
       }
       if (puffsBefore > 0 || crumbsBefore > 0) animating = true
 
@@ -411,8 +422,8 @@ export function SnowTops() {
         }
         for (let index = 0; index < cap.heights.length; index++) {
           if (cap.heights[index] >= cap.targets[index]) continue
-          const x = cap.left + index * cap.step
-          const distance = Math.hypot(x - pointer.x, cap.top - pointer.y)
+          const x = index * cap.step
+          const distance = Math.hypot(x - localX(cap, pointer.x), BASE - localY(cap, pointer.y))
           if (distance < 44) continue
           cap.heights[index] = Math.min(cap.targets[index], cap.heights[index] + dt * (0.9 + Math.random() * 0.9))
           animating = true
@@ -422,10 +433,10 @@ export function SnowTops() {
           const span = cap.width - padding * 2
           const count = Math.max(2, Math.round(span / 54) + 1)
           for (let index = 0; index < count; index++) {
-            const x = cap.left + padding + (span * index) / (count - 1)
-            const sample = Math.max(0, Math.min(cap.heights.length - 1, Math.round((x - cap.left) / cap.step)))
+            const x = padding + (span * index) / (count - 1)
+            const sample = Math.max(0, Math.min(cap.heights.length - 1, Math.round(x / cap.step)))
             const y = surface(cap, sample) - 3.4
-            const distance = Math.hypot(x - pointer.x, y - pointer.y)
+            const distance = Math.hypot(x - localX(cap, pointer.x), y - localY(cap, pointer.y))
             if (distance < 46) {
               cap.lit[index] = Math.max(cap.lit[index] ?? 0, 1 - distance / 46)
               animating = true
@@ -441,7 +452,6 @@ export function SnowTops() {
         quiet = now
       }
 
-      // Nothing moves → let the canvas sleep; pointer or layout changes wake it.
       if (running && now - quiet < 2200) raf = requestAnimationFrame(frame)
     }
 
@@ -463,6 +473,7 @@ export function SnowTops() {
       dirty = true
       ensureLoop()
     }
+
     const onDown = (event: PointerEvent) => {
       pointer.x = event.clientX
       pointer.y = event.clientY
@@ -472,19 +483,18 @@ export function SnowTops() {
       dirty = true
       ensureLoop()
       for (const cap of caps) {
-        if (event.clientX < cap.left - 20 || event.clientX > cap.left + cap.width + 20) continue
-        if (event.clientY < cap.top - 46 || event.clientY > cap.top + 26) continue
+        const x = localX(cap, event.clientX)
+        const y = localY(cap, event.clientY)
+        if (!within(cap, x, y)) continue
         for (let burst = 0; burst < 14; burst++) {
           const offset = (Math.random() - 0.5) * 46
-          const sample = Math.max(
-            0,
-            Math.min(cap.heights.length - 1, Math.round((event.clientX + offset - cap.left) / cap.step)),
-          )
-          crumb(event.clientX + offset, surface(cap, sample), offset * 2.2)
+          const sample = Math.max(0, Math.min(cap.heights.length - 1, Math.round((x + offset) / cap.step)))
+          crumb(cap, (sample + 0.5) * cap.step, surface(cap, sample), offset * 2.2)
           cap.heights[sample] = Math.max(0, cap.heights[sample] - 2.4)
         }
       }
     }
+
     const onLeave = () => {
       pointer.x = -9999
       pointer.y = -9999
@@ -494,7 +504,7 @@ export function SnowTops() {
       ensureLoop()
     }
 
-    resize()
+    refresh()
     if (!reduce) {
       quiet = performance.now()
       ensureLoop()
@@ -507,7 +517,6 @@ export function SnowTops() {
       }, 600)
     }
 
-    window.addEventListener("resize", resize)
     window.addEventListener("pointermove", onMove, { passive: true })
     window.addEventListener("pointerdown", onDown, { passive: true })
     document.addEventListener("pointerleave", onLeave)
@@ -517,23 +526,22 @@ export function SnowTops() {
       running = false
       cancelAnimationFrame(raf)
       window.clearInterval(timer)
-      window.removeEventListener("resize", resize)
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerdown", onDown)
       document.removeEventListener("pointerleave", onLeave)
       window.removeEventListener("scroll", onScroll, true)
+      for (const cap of caps) cap.canvas.remove()
+      for (const entry of restored) entry.host.style.position = entry.position
     }
   }, [])
 
-  return <canvas ref={ref} className="snow-tops" aria-hidden="true" />
+  return null
 }
 
 function hexToRgba(hex: string, alpha: number): string {
-  const value = hex.replace("#", "")
-  const r = parseInt(value.slice(0, 2), 16)
-  const g = parseInt(value.slice(2, 4), 16)
-  const b = parseInt(value.slice(4, 6), 16)
+  const value = Number.parseInt(hex.slice(1), 16)
+  const r = (value >> 16) & 255
+  const g = (value >> 8) & 255
+  const b = value & 255
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
-
-

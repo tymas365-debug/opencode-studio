@@ -615,13 +615,7 @@ html[data-theme="newyear"] .aurora {
   }
 }
 
-/* Snow drifts that settle on the top edge of every glass panel. */
-.snow-tops {
-  position: fixed;
-  inset: 0;
-  z-index: 39;
-  pointer-events: none;
-}
+/* Snow caps live inside each glass panel (SnowTops.tsx): no global overlay. */
 
 @media (prefers-reduced-motion: reduce) {
   .twinkle {

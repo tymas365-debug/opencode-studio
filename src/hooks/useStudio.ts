@@ -300,9 +300,22 @@ export function useStudio() {
   const loadMessages = useCallback(async (sessionID: string) => {
     patch({ loadingMessages: true })
     try {
-      const result = await api.messages(sessionID)
+      // The service answers 50 messages per page by default. Walk every page so a
+      // long session opens as the whole conversation, not just the recent part.
+      const all: MessageInfo[] = []
+      let cursor: string | undefined
+      let order: "asc" | "desc" | undefined = "asc"
+      for (let page = 0; page < 40; page += 1) {
+        const result = await api.messages(sessionID, { limit: 200, order, cursor })
+        all.push(...(result.data ?? []))
+        if (activeRef.current !== sessionID) return
+        const next = result.cursor?.next
+        if (!next) break
+        cursor = next
+        order = undefined
+      }
       if (activeRef.current !== sessionID) return
-      patch({ messages: [...(result.data ?? [])].reverse(), loadingMessages: false })
+      patch({ messages: all, loadingMessages: false })
     } catch (error) {
       if (activeRef.current !== sessionID) return
       patch({ loadingMessages: false })

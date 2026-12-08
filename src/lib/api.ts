@@ -70,8 +70,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(directory ? { location: { directory } } : {}),
     }),
-  messages: (sessionID: string) =>
-    request<{ data: import("./types").MessageInfo[] }>(`/api/session/${sessionID}/message`),
+  messages: (
+    sessionID: string,
+    options?: { limit?: number; order?: "asc" | "desc"; cursor?: string },
+  ) => {
+    const params = new URLSearchParams()
+    if (options?.limit) params.set("limit", String(options.limit))
+    // The API rejects an explicit order together with a cursor; the cursor carries it.
+    if (options?.order && !options?.cursor) params.set("order", options.order)
+    if (options?.cursor) params.set("cursor", options.cursor)
+    const query = params.toString()
+    return request<{ data: import("./types").MessageInfo[]; cursor?: { previous?: string; next?: string } }>(
+      `/api/session/${sessionID}/message${query ? `?${query}` : ""}`,
+    )
+  },
   prompt: (sessionID: string, text: string, attachments: Attachment[] = []) =>
     request<unknown>(`/api/session/${sessionID}/prompt`, {
       method: "POST",
