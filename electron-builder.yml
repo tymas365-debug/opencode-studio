@@ -23,9 +23,19 @@ extraResources:
     to: win-window.ps1
   - from: app.ico
     to: app.ico
+  # node-pty stays outside the asar so its prebuilt binary loads in Electron.
+  - from: node_modules/node-pty
+    to: node-pty
+    filter:
+      - "package.json"
+      - "lib/**/*"
+      - "prebuilds/win32-x64/**/*"
 
 asar: true
 compression: normal
+# node-pty ships an N-API prebuild that already loads in Electron 45; rebuilding
+# it with node-gyp only adds minutes and a network dependency to the release.
+npmRebuild: false
 
 win:
   icon: app.ico

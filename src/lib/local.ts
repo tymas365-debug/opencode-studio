@@ -155,8 +155,11 @@ export interface UnlockResult {
 }
 
 export interface ConsoleChunk {
-  lines: { n: number; text: string }[]
-  next: number
+  mode: "pty" | "lines"
+  lines?: { n: number; text: string }[]
+  next?: number
+  chunk?: string
+  offset?: number
   status: string
   tail: string
   cwd: string
@@ -180,10 +183,13 @@ const jsonPost = (body: unknown): RequestInit => ({
 export const local = {
   state: () => call<LocalState>("/local/state"),
   consoleStart: (cwd: string) =>
-    call<{ id: string; shell: string; cwd: string }>("/local/console/start", jsonPost({ cwd })),
-  consoleInput: (id: string, text: string) => call<{ ok: boolean }>("/local/console/input", jsonPost({ id, text })),
-  consoleOutput: (id: string, since: number) =>
-    call<ConsoleChunk>(`/local/console/output?id=${encodeURIComponent(id)}&since=${since}`),
+    call<{ id: string; shell: string; cwd: string; pty: boolean }>("/local/console/start", jsonPost({ cwd })),
+  consoleInput: (id: string, text: string, raw = false) =>
+    call<{ ok: boolean }>("/local/console/input", jsonPost({ id, text, raw })),
+  consoleOutput: (id: string, since: number, raw = false) =>
+    call<ConsoleChunk>(`/local/console/output?id=${encodeURIComponent(id)}&since=${since}${raw ? "&raw=1" : ""}`),
+  consoleResize: (id: string, cols: number, rows: number) =>
+    call<{ ok: boolean }>("/local/console/resize", jsonPost({ id, cols, rows })),
   consoleStop: (id: string) => call<{ ok: boolean }>("/local/console/stop", jsonPost({ id })),
   search: (query: string, limit = 20) =>
     call<{ data: SearchHit[]; building: boolean; indexed: number }>(

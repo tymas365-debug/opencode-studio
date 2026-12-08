@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { readService } from "./opencode-proxy.mjs"
-import { readShell, startShell, stopShell, writeShell } from "./console.mjs"
+import { readShell, resizeShell, startShell, stopShell, writeShell } from "./console.mjs"
 import { searchMessages } from "./search.mjs"
 
 /** Local, machine-only controls for the app shell: find/minimize/hide the
@@ -600,7 +600,16 @@ export function localApi() {
       if (url === "/local/console/input" && req.method === "POST") {
         try {
           const body = JSON.parse(await readBody(req))
-          return json(res, 200, writeShell(String(body?.id || ""), String(body?.text ?? "")))
+          return json(res, 200, writeShell(String(body?.id || ""), String(body?.text ?? ""), Boolean(body?.raw)))
+        } catch {
+          return json(res, 400, { ok: false, error: "bad request" })
+        }
+      }
+
+      if (url === "/local/console/resize" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, resizeShell(String(body?.id || ""), Number(body?.cols || 120), Number(body?.rows || 32)))
         } catch {
           return json(res, 400, { ok: false, error: "bad request" })
         }
@@ -608,7 +617,11 @@ export function localApi() {
 
       if (url === "/local/console/output" && req.method === "GET") {
         const query = new URL(req.url || "/", "http://local").searchParams
-        const payload = readShell(String(query.get("id") || ""), Number(query.get("since") || 0) || 0)
+        const payload = readShell(
+          String(query.get("id") || ""),
+          Number(query.get("since") || 0) || 0,
+          query.get("raw") === "1",
+        )
         if (!payload) return json(res, 404, { error: "unknown console" })
         return json(res, 200, payload)
       }

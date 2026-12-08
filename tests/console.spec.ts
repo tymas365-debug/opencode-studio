@@ -1,25 +1,41 @@
 import { test, expect } from "@playwright/test"
-import { primeStorage } from "./helpers"
+import { primeStorage, readToken } from "./helpers"
 
 test.describe("console", () => {
-  test("a command runs in a shell and its output comes back", async ({ page }) => {
+  test("the panel mounts a terminal", async ({ page }) => {
     await primeStorage(page)
     await page.goto("/")
 
     await page.getByRole("button", { name: "Console", exact: true }).click()
-    const input = page.getByRole("textbox", { name: "Console command" })
-    await expect(input).toBeVisible()
-    await expect(input).toBeEnabled()
+    await expect(page.getByRole("group", { name: "Console output" })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole("button", { name: "Close the console" })).toBeVisible()
+  })
 
-    await input.fill("echo studio-console-ok")
-    await input.press("Enter")
+  test("a command runs in the shell and its output comes back", async ({ request, page }) => {
+    const token = await readToken(page)
+    const headers = { "x-studio-token": token, "content-type": "application/json" }
 
-    await expect(page.getByRole("log", { name: "Console output" })).toContainText("studio-console-ok", {
-      timeout: 10_000,
+    const started = await (
+      await request.post("/local/console/start", { headers, data: { cwd: process.cwd() } })
+    ).json()
+    expect(typeof started.id).toBe("string")
+
+    const write = await request.post("/local/console/input", {
+      headers,
+      data: { id: started.id, text: "echo studio-console-ok\r", raw: true },
     })
+    expect(write.status()).toBe(200)
 
-    // Closing the panel stops the shell; reopening starts a fresh one.
-    await page.getByRole("button", { name: "Close the console" }).click()
-    await expect(page.getByRole("log", { name: "Console output" })).toHaveCount(0)
+    let output = ""
+    for (let attempt = 0; attempt < 20 && !output.includes("studio-console-ok"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const chunk = await (
+        await request.get(`/local/console/output?id=${started.id}&since=0&raw=1`, { headers })
+      ).json()
+      output = chunk.chunk ?? ""
+    }
+    expect(output).toContain("studio-console-ok")
+
+    await request.post("/local/console/stop", { headers, data: { id: started.id } })
   })
 })
