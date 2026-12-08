@@ -25,6 +25,7 @@ import { Overlay } from "./Overlay"
 import { queueCompose } from "../lib/composeQueue"
 import { setSplit, useSplit } from "../lib/split"
 import { queueSkill } from "../lib/skillQueue"
+import { local, type SearchHit } from "../lib/local"
 import { relativeTime } from "../lib/format"
 import { t } from "../lib/i18n"
 
@@ -86,6 +87,8 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState(0)
+  const [hits, setHits] = useState<SearchHit[]>([])
+  const [indexing, setIndexing] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { sessions, commands, skills, models, activeID, selectSession, createSession, switchModel } = studio
@@ -119,6 +122,44 @@ export function CommandPalette({
     setQuery("")
     setIndex(0)
   }, [open])
+
+  // Message history is searched on the server: the index may still be building on
+  // the first query, so poll a few times instead of showing "nothing found".
+  useEffect(() => {
+    if (!open) return
+    const needle = query.trim()
+    if (needle.length < 2) {
+      setHits([])
+      setIndexing(false)
+      return
+    }
+    let alive = true
+    let attempts = 0
+    let timer = 0
+    const run = () => {
+      void local
+        .search(needle, 20)
+        .then((result) => {
+          if (!alive) return
+          setHits(result.data)
+          setIndexing(result.building)
+          if (result.building && attempts < 6) {
+            attempts += 1
+            timer = window.setTimeout(run, 1200)
+          }
+        })
+        .catch(() => {
+          if (!alive) return
+          setHits([])
+          setIndexing(false)
+        })
+    }
+    timer = window.setTimeout(run, 220)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [open, query])
 
   const items = useMemo<Item[]>(() => {
     const go = (next: ViewID) => () => {
@@ -241,6 +282,19 @@ export function CommandPalette({
       { id: "view-chats", section: t("действия"), label: t("Чаты"), icon: MessageSquare, run: go("chats") },
     ]
 
+    const hitItems: Item[] = hits.map((hit) => ({
+      id: `hit:${hit.messageID}`,
+      section: t("сообщения"),
+      label: hit.snippet,
+      hint: hit.title?.trim() || relativeTime(hit.time),
+      icon: MessageSquare,
+      run: () => {
+        selectSession(hit.sessionID)
+        onView("chats")
+        onClose()
+      },
+    }))
+
     const sessionItems: Item[] = sessions.map((session) => ({
       id: `session:${session.id}`,
       section: t("сессии"),
@@ -297,11 +351,12 @@ export function CommandPalette({
       },
     }))
 
-    return [...actions, ...sessionItems, ...commandItems, ...skillItems, ...modelItems]
+    return [...actions, ...hitItems, ...sessionItems, ...commandItems, ...skillItems, ...modelItems]
   }, [
     activeID,
     commands,
     createSession,
+    hits,
     models,
     onClose,
     onComposeFocus,
@@ -395,7 +450,12 @@ export function CommandPalette({
     >
       <div ref={list} id="palette-list" role="listbox" aria-label={t("Результаты")} className="max-h-[min(56vh,480px)] overflow-y-auto px-2 py-2">
         {results.length === 0 && (
-          <p className="px-3 py-8 text-center text-[12.5px] text-faint">{t("Ничего не найдено")}</p>
+          <p className="px-3 py-8 text-center text-[12.5px] text-faint">
+            {indexing ? t("Индексирую историю…") : t("Ничего не найдено")}
+          </p>
+        )}
+        {results.length > 0 && indexing && query.trim().length >= 2 && (
+          <p className="px-3 pb-1 pt-0.5 text-center font-mono text-[10px] text-faint">{t("ещё индексирую историю…")}</p>
         )}
         {grouped.map((group) => (
           <div key={group.section} className="mb-1">

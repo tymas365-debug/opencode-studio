@@ -162,6 +162,15 @@ export interface ConsoleChunk {
   cwd: string
 }
 
+export interface SearchHit {
+  sessionID: string
+  title: string
+  messageID: string
+  role: "user" | "assistant"
+  time: number
+  snippet: string
+}
+
 const jsonPost = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -176,6 +185,10 @@ export const local = {
   consoleOutput: (id: string, since: number) =>
     call<ConsoleChunk>(`/local/console/output?id=${encodeURIComponent(id)}&since=${since}`),
   consoleStop: (id: string) => call<{ ok: boolean }>("/local/console/stop", jsonPost({ id })),
+  search: (query: string, limit = 20) =>
+    call<{ data: SearchHit[]; building: boolean; indexed: number }>(
+      `/local/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    ),
   action: (action: "minimize" | "hide" | "show") =>
     call<{ action: string; windows: LocalWindow[] }>(`/local/windows/${action}`, { method: "POST" }),
   ensureService: () =>

@@ -706,6 +706,9 @@ export const EN: Record<string, string> = {
   "Закрыть консоль": "Close the console",
   "Вывод консоли": "Console output",
   "Команда для консоли": "Console command",
+  "сообщения": "messages",
+  "Индексирую историю…": "Indexing history…",
+  "ещё индексирую историю…": "still indexing history…",
   "Пусто. Команда запускается в папке студии, Enter — выполнить.":
     "Empty. Commands run in the studio folder; Enter runs them.",
   "Процесс завершён — закрой и открой консоль заново.": "The process has ended — close and reopen the console.",

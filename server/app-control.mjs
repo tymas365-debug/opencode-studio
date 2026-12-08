@@ -7,6 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { readService } from "./opencode-proxy.mjs"
 import { readShell, startShell, stopShell, writeShell } from "./console.mjs"
+import { searchMessages } from "./search.mjs"
 
 /** Local, machine-only controls for the app shell: find/minimize/hide the
  * OpenCode desktop window and start the background service when nothing is
@@ -619,6 +620,12 @@ export function localApi() {
         } catch {
           return json(res, 400, { ok: false, error: "bad request" })
         }
+      }
+
+      if (url === "/local/search" && req.method === "GET") {
+        const query = new URL(req.url || "/", "http://local").searchParams
+        const limit = Math.min(40, Number(query.get("limit") || 20) || 20)
+        return json(res, 200, searchMessages(String(query.get("q") || ""), limit))
       }
 
       if (url === "/local/update" && req.method === "GET") {

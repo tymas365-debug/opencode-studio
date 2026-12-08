@@ -3,7 +3,14 @@ import { readToken } from "./helpers"
 
 test.describe("local API guard", () => {
   test("protected routes answer 401 without the token", async ({ request }) => {
-    for (const path of ["/local/state", "/local/voice/state", "/local/admin/status", "/oc/session"]) {
+    for (const path of [
+      "/local/state",
+      "/local/voice/state",
+      "/local/admin/status",
+      "/local/search?q=test",
+      "/local/console/output?id=x",
+      "/oc/session",
+    ]) {
       const response = await request.get(path)
       expect(response.status(), path).toBe(401)
       expect((await response.json()).error).toBe("unauthorized")
