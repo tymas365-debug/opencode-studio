@@ -4,6 +4,7 @@ import type { Studio } from "../hooks/useStudio"
 import type { VoiceStatus } from "../lib/local"
 import { local } from "../lib/local"
 import { getLang, setLang, t } from "../lib/i18n"
+import { useDialog } from "../lib/useDialog"
 import { useVoice } from "../lib/voice"
 
 
@@ -22,6 +23,7 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const voice = useVoice()
+  const panel = useDialog<HTMLDivElement>(open, onFinish)
 
   useEffect(() => {
     if (!open) return
@@ -59,12 +61,19 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
 
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-pop relative w-[min(580px,100%)] overflow-hidden rounded-2xl">
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("Знакомство с OpenCode Studio")}
+        tabIndex={-1}
+        className="glass-pop relative w-[min(580px,100%)] overflow-hidden rounded-2xl outline-none"
+      >
         <button
           type="button"
           onClick={onFinish}
           aria-label={t("Пропустить знакомство")}
-          className="absolute right-3 top-3 grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-white/[0.06] hover:text-text"
+          className="absolute right-3 top-3 grid size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-white/[0.06] hover:text-text"
         >
           <X size={14} />
         </button>
@@ -74,25 +83,28 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
             <Terminal size={14} />
           </span>
           <div>
-            <div className="font-mono text-[9px] uppercase tracking-[0.16em] text-faint">{t("первый запуск")}</div>
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-faint">{t("первый запуск")}</div>
             <div className="text-[13px] font-medium text-text">OpenCode Studio</div>
           </div>
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5" aria-hidden="true">
             {STEPS.map((label, index) => (
               <span
                 key={label}
-                className={`h-1 rounded-full transition-all duration-300 ${
+                className={`h-1 rounded-full transition-[width,background-color] duration-300 ${
                   index === step ? "w-5 bg-accent" : index < step ? "w-2 bg-accent/50" : "w-2 bg-white/15"
                 }`}
               />
             ))}
           </div>
+          <span className="sr-only">
+            {t("Шаг")} {step + 1} {t("из")} {STEPS.length}
+          </span>
         </div>
 
         <div className="px-5 py-5">
           {step === 0 && (
             <div>
-              <h2 className="font-display text-[20px] font-semibold tracking-tight text-text">{t("Красивое окно к вашему агенту")}</h2>
+              <h2 className="font-display text-[20px] font-semibold tracking-tight text-text">{t("Рабочее окно вашего агента")}</h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
                 {t(" Студия работает поверх OpenCode: сессии, инструменты и токены приходят из живого сервиса, а не из заглушек. ")}</p>
               <ul className="mt-4 space-y-2.5">
@@ -167,7 +179,7 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
                   <div className="mt-1 text-[12.5px] text-text">
                     {voiceStatus?.tts ? t("Piper · готов") : t("Piper не найден")}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-faint">Ctrl+Shift+L</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-faint">Ctrl+Shift+L</div>
                 </div>
                 <div className="rounded-xl border border-line bg-white/[0.03] p-3">
                   <div className="flex items-center gap-1.5 text-[11px] text-muted">
@@ -176,22 +188,34 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
                   <div className="mt-1 text-[12.5px] text-text">
                     {voiceStatus?.stt ? t("whisper.cpp · готов") : t("whisper.cpp не найден")}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-faint">Ctrl+Shift+M</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-faint">Ctrl+Shift+M</div>
                 </div>
               </div>
-              <label className="mt-3 flex cursor-pointer items-center gap-2.5 text-[12.5px] text-muted">
+              <div className="mt-3 flex items-center gap-2.5 text-[12.5px] text-muted">
                 <button
                   type="button"
                   role="switch"
                   aria-checked={voice.auto}
+                  aria-label={t("Читать каждый готовый ответ вслух")}
                   onClick={() => voice.setAuto(!voice.auto)}
-                  className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                  className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
                     voice.auto ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
                   }`}
                 >
-                  <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${voice.auto ? "left-[18px]" : "left-0.5"}`} />
+                  <span
+                    className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 ${
+                      voice.auto ? "translate-x-[22px]" : "translate-x-0"
+                    }`}
+                  />
                 </button>
-                {t(" Читать каждый готовый ответ вслух ")}</label>
+                <button
+                  type="button"
+                  onClick={() => voice.setAuto(!voice.auto)}
+                  className="text-left transition-colors hover:text-text"
+                >
+                  {t(" Читать каждый готовый ответ вслух ")}
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => void voice.speak(t("Голос на месте. Можно начинать работу."))}
@@ -205,13 +229,13 @@ export function Onboarding({ open, studio, onFinish, onOpenSettings }: Onboardin
         </div>
 
         <div className="flex items-center gap-2 border-t border-line px-5 py-3">
-          <button type="button" onClick={onFinish} className="text-[12px] text-faint transition-colors hover:text-text">
+          <button type="button" onClick={onFinish} className="h-8 rounded-lg px-2 text-[12px] text-faint transition-colors hover:bg-white/[0.04] hover:text-text">
             {t(" Пропустить ")}</button>
           <button
             type="button"
             onClick={() => setLang(getLang() === "ru" ? "en" : "ru")}
-            className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-text"
-            title="Language"
+            aria-label={t("Сменить язык")}
+            className="grid h-7 min-w-8 place-items-center rounded-md border border-line px-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-text"
           >
             {getLang() === "ru" ? "EN" : "RU"}
           </button>

@@ -71,7 +71,8 @@ export function LimitWheel({ rings, size = 232, caption, centerLabel = t("ост
             const radius = center - strokeWidth / 2 - index * gap
             const circumference = 2 * Math.PI * radius
             const value = clampPercent(ring.used)
-            const dash = (value / 100) * circumference
+            // The centre and the caption talk about what is left, so the arc must too.
+            const dash = ((100 - value) / 100) * circumference
             return (
               <g key={ring.key} transform={`rotate(-90 ${center} ${center})`}>
                 <circle
@@ -121,7 +122,7 @@ export function LimitWheel({ rings, size = 232, caption, centerLabel = t("ост
 
       <div className="mt-1 text-center">
         <div className="eyebrow">{caption}</div>
-        <div className="mt-1 flex items-center justify-center gap-2 font-mono text-[10px] text-faint">
+        <div className="mt-1 flex items-center justify-center gap-2 font-mono text-[11px] text-faint">
           <span>{t("использовано ")}{used.toFixed(0)}%</span>
           {primary?.resetsAt ? (
             <>
@@ -144,7 +145,7 @@ export function LimitWheel({ rings, size = 232, caption, centerLabel = t("ост
                 />
                 <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted">{ring.label}</span>
                 <span className="shrink-0 font-mono text-[10.5px] text-faint">{value.toFixed(0)}%</span>
-                <span className="w-12 shrink-0 text-right font-mono text-[10px] text-faint">
+                <span className="w-12 shrink-0 text-right font-mono text-[11px] text-faint">
                   {ring.resetsAt ? until(ring.resetsAt) : ring.hint ?? ""}
                 </span>
               </div>

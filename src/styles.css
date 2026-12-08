@@ -10,15 +10,26 @@
   --color-ink-800: #121019;
   --color-line: rgba(255, 255, 255, 0.09);
   --color-line-strong: rgba(255, 255, 255, 0.17);
+  /* 3.1:1 on ink-950: the only boundary a text field has (WCAG 1.4.11). */
+  --color-line-field: rgba(255, 255, 255, 0.35);
   --color-text: #f5f3f9;
   --color-muted: #a8a4b4;
-  --color-faint: #726d80;
+  /* 4.8:1 on ink-950 and ink-900 — quiet, but still readable body/secondary text. */
+  --color-faint: #807a8d;
   --color-accent: #ff3d6e;
   --color-accent-soft: #ff8a3d;
-  --color-on-accent: #ffffff;
+  --color-on-accent: #26040d;
   --color-ok: #34d399;
   --color-warn: #fbbf24;
   --color-bad: #fb7185;
+
+  /* Motion tokens: one curve family, four durations. */
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out-soft: cubic-bezier(0.45, 0, 0.55, 1);
+  --dur-tap: 120ms;
+  --dur-swap: 160ms;
+  --dur-enter: 240ms;
+  --dur-page: 320ms;
 }
 
 @layer base {
@@ -48,6 +59,8 @@
     font-size: 14px;
     line-height: 1.55;
     font-feature-settings: "ss01" 1, "cv05" 1;
+    font-variant-numeric: tabular-nums;
+    caret-color: var(--color-accent);
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
@@ -60,7 +73,6 @@
   :focus-visible {
     outline: 2px solid color-mix(in oklab, var(--color-accent) 75%, white);
     outline-offset: 2px;
-    border-radius: 6px;
   }
 
   button {
@@ -87,25 +99,27 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.14);
     border-radius: 999px;
     border: 3px solid transparent;
     background-clip: content-box;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.28);
     background-clip: content-box;
   }
 }
 
 @utility glass {
-  background: linear-gradient(158deg, rgba(255, 255, 255, 0.072), rgba(255, 255, 255, 0.028));
+  /* The dark floor keeps secondary text legible where the aurora peaks. */
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, 0.072), rgba(255, 255, 255, 0.028)),
+    rgba(9, 8, 14, 0.42);
   border: 1px solid var(--color-line);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.075),
     0 24px 48px -32px rgba(0, 0, 0, 0.95);
   backdrop-filter: blur(18px) saturate(122%);
-  -webkit-backdrop-filter: blur(18px) saturate(122%);
 }
 
 /* Popovers float over dense text, so they need an opaque floor. */
@@ -116,7 +130,6 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 28px 60px -24px rgba(0, 0, 0, 0.95);
   backdrop-filter: blur(22px) saturate(130%);
-  -webkit-backdrop-filter: blur(22px) saturate(130%);
 }
 
 @utility glass-sunken {
@@ -135,6 +148,11 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-faint);
+}
+
+@utility scroll-area {
+  /* Reserve the gutter so a growing list does not shift the content. */
+  scrollbar-gutter: stable;
 }
 
 @utility hairline {
@@ -384,7 +402,7 @@
 html[data-theme="crimson"] {
   --color-accent: #ff3d6e;
   --color-accent-soft: #ff8a3d;
-  --color-on-accent: #ffffff;
+  --color-on-accent: #26040d;
   --shell: #08070c;
   --aurora-1: #e11d48;
   --aurora-2: #7c3aed;
@@ -504,7 +522,7 @@ html[data-theme="neon"] {
 html[data-theme="newyear"] {
   --color-accent: #e63946;
   --color-accent-soft: #ffd166;
-  --color-on-accent: #fff7f5;
+  --color-on-accent: #1a0204;
   --shell: #070d1c;
   --aurora-1: #1e3a8a;
   --aurora-2: #0f766e;
@@ -617,11 +635,21 @@ html[data-theme="newyear"] .aurora {
   .aurora::after,
   .aurora i,
   .caret,
-  .pulse-dot {
+  .pulse-dot,
+  .activity-runner,
+  .twinkle,
+  .animate-spin,
+  .animate-pulse {
     animation: none !important;
   }
   * {
     scroll-behavior: auto !important;
   }
+}
+
+/* Unlayered on purpose: utilities such as `outline-none` must not eat the ring. */
+:where(a, button, input, textarea, select, summary, [role="button"], [role="menuitem"], [role="option"], [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--color-accent) 75%, white);
+  outline-offset: 2px;
 }
 

@@ -41,19 +41,19 @@ const DEFAULT_TONE = "#a8a4b4"
 /** Tool families: one glyph and one accent colour per kind of work. */
 export function toolMeta(name: string): { icon: ToolIcon; tone: string } {
   const key = name.toLowerCase()
-  if (/^(shell|bash|terminal|run|sh)$/.test(key) || key.includes("shell")) return { icon: Terminal, tone: "#fbbf24" }
-  if (key.startsWith("edit") || key.includes("patch") || key === "replace") return { icon: Pencil, tone: "#a78bfa" }
-  if (key.startsWith("write") || key.includes("create")) return { icon: FilePlus, tone: "#a78bfa" }
-  if (key.startsWith("read") || key === "view" || key.includes("open")) return { icon: FileText, tone: "#7dd3fc" }
+  if (/^(shell|bash|terminal|run|sh)$/.test(key) || key.includes("shell")) return { icon: Terminal, tone: DEFAULT_TONE }
+  if (key.startsWith("edit") || key.includes("patch") || key === "replace") return { icon: Pencil, tone: DEFAULT_TONE }
+  if (key.startsWith("write") || key.includes("create")) return { icon: FilePlus, tone: DEFAULT_TONE }
+  if (key.startsWith("read") || key === "view" || key.includes("open")) return { icon: FileText, tone: DEFAULT_TONE }
   if (key.includes("glob") || key.includes("find") || key.includes("grep") || key.includes("search"))
-    return { icon: Search, tone: "#fda4af" }
+    return { icon: Search, tone: DEFAULT_TONE }
   if (key.includes("webfetch") || key.includes("websearch") || key.includes("http") || key.includes("url"))
-    return { icon: Globe, tone: "#93c5fd" }
-  if (key.includes("task") || key.includes("agent") || key.includes("subagent")) return { icon: Bot, tone: "#ff8a3d" }
-  if (key.includes("todo")) return { icon: ListChecks, tone: "#34d399" }
-  if (key.includes("delete") || key.includes("remove")) return { icon: Trash2, tone: "#fb7185" }
-  if (key === "execute" || key.includes("code") || key.includes("repl")) return { icon: Code2, tone: "#67e8f9" }
-  if (key.includes("skill")) return { icon: BrainCircuit, tone: "#ff5b82" }
+    return { icon: Globe, tone: DEFAULT_TONE }
+  if (key.includes("task") || key.includes("agent") || key.includes("subagent")) return { icon: Bot, tone: DEFAULT_TONE }
+  if (key.includes("todo")) return { icon: ListChecks, tone: DEFAULT_TONE }
+  if (key.includes("delete") || key.includes("remove")) return { icon: Trash2, tone: DEFAULT_TONE }
+  if (key === "execute" || key.includes("code") || key.includes("repl")) return { icon: Code2, tone: DEFAULT_TONE }
+  if (key.includes("skill")) return { icon: BrainCircuit, tone: DEFAULT_TONE }
   return { icon: Wrench, tone: DEFAULT_TONE }
 }
 
@@ -200,7 +200,7 @@ export function ActivityMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         title={tools.map((tool) => `${tool.name}: ${toolSummary(tool)}`).join("\n")}
-        className={`flex h-7 max-w-[300px] items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] transition-all duration-200 ${
+        className={`flex h-7 max-w-[300px] items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] transition-colors duration-200 ${
           failed
             ? "border-bad/45 bg-bad/[0.1] text-bad"
             : running
@@ -214,13 +214,13 @@ export function ActivityMenu({
             ? tools[0].name
             : `${tools.length} ${plural(tools.length, ["действие", "действия", "действий"], ["action", "actions"])}`}
         </span>
-        {tools.length === 1 && target && <span className="min-w-0 truncate text-[10px] text-faint">{target}</span>}
+        {tools.length === 1 && target && <span className="min-w-0 truncate text-[11px] text-faint">{target}</span>}
         {running > 0 && (
-          <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.1em] text-warn/90">
+          <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-[0.1em] text-warn/90">
             {transfer ? t("качает") : t("идёт")}
           </span>
         )}
-        {failed && <span className="shrink-0 font-mono text-[9px] uppercase text-bad">!</span>}
+        {failed && <span className="shrink-0 font-mono text-[10.5px] uppercase text-bad">!</span>}
         <ChevronDown size={11} className={`shrink-0 opacity-70 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -234,8 +234,8 @@ export function ActivityMenu({
             className="glass-pop z-[70] overflow-hidden rounded-xl shadow-[0_28px_70px_-20px_rgba(0,0,0,0.95)]"
           >
             <div className="flex items-center justify-between border-b border-line px-3 py-2">
-              <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-faint">{t("действия")}</span>
-              <span className="flex items-center gap-2 font-mono text-[9.5px] text-muted">
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-faint">{t("действия")}</span>
+              <span className="flex items-center gap-2 font-mono text-[10.5px] text-muted">
                 {transfer && <span className="text-warn">{t("загрузка")}</span>}
                 {running > 0 && <span className="text-warn">{running} {t(" идёт")}</span>}
                 <span className="text-faint">{tools.length}</span>
@@ -266,17 +266,17 @@ export function ActivityMenu({
                       <span className="flex items-center gap-1.5">
                         <span className="truncate font-mono text-[11.5px] text-text">{tool.name}</span>
                         {isTransfer(tool.name, `${toolSummary(tool)} ${toolTarget(tool)}`) && active && (
-                          <span className="shrink-0 font-mono text-[8.5px] uppercase tracking-[0.1em] text-warn">{t("качает")}</span>
+                          <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-[0.1em] text-warn">{t("качает")}</span>
                         )}
                       </span>
-                      {summary && <span className="mt-0.5 block truncate font-mono text-[10px] text-faint">{summary}</span>}
+                      {summary && <span className="mt-0.5 block truncate font-mono text-[11px] text-faint">{summary}</span>}
                     </span>
                     <span className="shrink-0 text-right">
-                      <span className={`block font-mono text-[9px] uppercase tracking-[0.1em] ${TONE[tool.status]}`}>
+                      <span className={`block font-mono text-[10.5px] uppercase tracking-[0.1em] ${TONE[tool.status]}`}>
                         {LABEL[tool.status]}
                       </span>
                       {formatDuration(tool) && (
-                        <span className="mt-0.5 block font-mono text-[9px] text-faint">{formatDuration(tool)}</span>
+                        <span className="mt-0.5 block font-mono text-[10.5px] text-faint">{formatDuration(tool)}</span>
                       )}
                     </span>
                   </button>
@@ -290,15 +290,17 @@ export function ActivityMenu({
   )
 }
 
-/** Reasoning is also one pill; the full thought opens in a panel on click. */
-export function ThoughtChip({ text, streaming }: { text: string; streaming: boolean }) {
+/** All reasoning of one message is one pill; the full trace opens in a panel. */
+export function ThoughtChip({ texts, streaming }: { texts: string[]; streaming: boolean }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  if (!text.trim()) return null
+  const text = texts.join("\n\n———\n\n").trim()
+  if (!text) return null
 
   const size = text.length > 1000 ? `${(text.length / 1000).toFixed(1)}k` : String(text.length)
   const tail = text.trim().replace(/\s+/g, " ").slice(-90)
+  const steps = texts.length
 
   return (
     <>
@@ -306,7 +308,7 @@ export function ThoughtChip({ text, streaming }: { text: string; streaming: bool
         type="button"
         onClick={() => setOpen(true)}
         title={t("Показать ход мысли")}
-        className={`flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] transition-all duration-200 ${
+        className={`flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] transition-colors duration-200 ${
           streaming
             ? "border-accent/35 bg-accent/[0.09] text-accent"
             : "border-white/[0.13] bg-white/[0.045] text-text/75 hover:border-white/25 hover:text-text"
@@ -314,9 +316,10 @@ export function ThoughtChip({ text, streaming }: { text: string; streaming: bool
       >
         <BrainCircuit size={11} className={streaming ? "pulse-dot" : "opacity-70"} />
         <span className="font-mono uppercase tracking-[0.1em]">{streaming ? t("думает") : t("размышления")}</span>
-        <span className="font-mono text-[9.5px] opacity-70">{size}</span>
+        <span className="font-mono text-[10.5px] opacity-70">{size}</span>
+        {steps > 1 && <span className="font-mono text-[10.5px] opacity-45">· {steps}</span>}
         {streaming && (
-          <span className="hidden max-w-[190px] truncate font-mono text-[10px] normal-case tracking-normal opacity-60 md:inline">
+          <span className="hidden max-w-[190px] truncate font-mono text-[11px] normal-case tracking-normal opacity-60 md:inline">
             {tail}
           </span>
         )}
@@ -352,9 +355,16 @@ export function ThoughtChip({ text, streaming }: { text: string; streaming: bool
           </>
         }
       >
-        <pre className="max-h-[58vh] overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-black/30 p-3 font-mono text-[11.5px] leading-relaxed text-muted">
-          {text}
-        </pre>
+        <div className="max-h-[58vh] space-y-3 overflow-y-auto rounded-xl border border-line bg-black/30 p-3">
+          {texts.map((part, index) => (
+            <pre
+              key={index}
+              className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-muted"
+            >
+              {part}
+            </pre>
+          ))}
+        </div>
       </Dialog>
     </>
   )
@@ -385,19 +395,19 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
       {tool && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1.5 rounded-md border border-line bg-white/[0.04] px-2 py-1 font-mono text-[10px] text-muted">
+            <span className="flex items-center gap-1.5 rounded-md border border-line bg-white/[0.04] px-2 py-1 font-mono text-[11px] text-muted">
               <Icon size={11} />
               {tool.name}
             </span>
-            <span className={`flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] ${TONE[tool.status]}`}>
+            <span className={`flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.12em] ${TONE[tool.status]}`}>
               <span className="size-1 rounded-full bg-current" />
               {LABEL[tool.status]}
             </span>
             {duration !== undefined && (
-              <span className="font-mono text-[10px] text-faint">{(duration / 1000).toFixed(2)} {t(" с")}</span>
+              <span className="font-mono text-[11px] text-faint">{(duration / 1000).toFixed(2)} {t(" с")}</span>
             )}
             {tool.detail && (
-              <span className="min-w-0 max-w-[280px] truncate font-mono text-[10px] text-warn/80" title={tool.detail}>
+              <span className="min-w-0 max-w-[280px] truncate font-mono text-[11px] text-warn/80" title={tool.detail}>
                 {tool.detail}
               </span>
             )}
@@ -410,7 +420,7 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
                     window.setTimeout(() => setCopied(false), 1400)
                   })
                 }}
-                className="ml-auto flex items-center gap-1 rounded-md border border-line px-1.5 py-1 font-mono text-[9.5px] text-faint transition-colors hover:text-text"
+                className="ml-auto flex items-center gap-1 rounded-md border border-line px-1.5 py-1 font-mono text-[10.5px] text-faint transition-colors hover:text-text"
               >
                 {copied ? <Check size={10} className="text-ok" /> : <Copy size={10} />}
                 {copied ? t("скопировано") : t("копировать")}
@@ -420,7 +430,7 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
 
           {tool.input && Object.keys(tool.input).length > 0 && (
             <div>
-              <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint">{t("вход")}</div>
+              <div className="mb-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">{t("вход")}</div>
               <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-black/30 p-2.5 font-mono text-[11px] leading-relaxed text-muted">
                 {JSON.stringify(tool.input, null, 2)}
               </pre>
@@ -429,7 +439,7 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
 
           {body && (
             <div>
-              <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint">
+              <div className="mb-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
                 {tool.error ? t("ошибка") : t("вывод")}
               </div>
               <pre

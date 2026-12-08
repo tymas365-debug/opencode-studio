@@ -21,6 +21,8 @@ extraResources:
     to: voice/whisper
   - from: server/win-window.ps1
     to: win-window.ps1
+  - from: app.ico
+    to: app.ico
 
 asar: true
 compression: normal

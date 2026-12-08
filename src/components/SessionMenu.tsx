@@ -38,7 +38,7 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
             <MenuItem
               icon={<Pencil size={13} />}
               label={t("Переименовать")}
-              hint="title"
+              
               onClick={() => {
                 setDraft(session.title ?? "")
                 setRenameOpen(true)
@@ -48,7 +48,7 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
             <MenuItem
               icon={<GitFork size={13} />}
               label={t("Форк от конца")}
-              hint="fork"
+              
               onClick={() => {
                 onFork()
                 close()
@@ -57,7 +57,7 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
             <MenuItem
               icon={<Scissors size={13} />}
               label={t("Сжать контекст")}
-              hint="compact"
+              
               onClick={() => {
                 onCompact()
                 close()
@@ -129,7 +129,7 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
             }
           }}
           aria-label={t("Название сессии")}
-          className="h-9 w-full rounded-lg border border-line bg-black/30 px-3 text-[13px] outline-none transition-colors focus:border-white/25"
+          className="h-9 w-full rounded-lg border border-line-field bg-black/30 px-3 text-[13px] outline-none transition-colors focus:border-accent/70"
         />
       </Dialog>
 

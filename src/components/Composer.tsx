@@ -1,196 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import {
-  Bot,
-  Check,
-  ChevronDown,
-  Command,
-  FileText,
-  Loader2,
-  Mic,
-  Search,
-  Send,
-  Sparkles,
-  Square,
-  TriangleAlert,
-  Wand2,
-  X,
-} from "lucide-react"
+import { Command, FileText, Loader2, Mic, Send, Square, TriangleAlert, Wand2, X } from "lucide-react"
 import type { AgentInfo, Attachment, CommandInfo, ModelInfo, ModelRef, SkillInfo } from "../lib/types"
-import { compact } from "../lib/format"
 import { local } from "../lib/local"
 import { blobToWav } from "../lib/audio"
 import { onSkillQueued, takeQueuedSkill } from "../lib/skillQueue"
+import { onCompose, takeCompose } from "../lib/composeQueue"
 import { AttachMenu } from "./AttachMenu"
+import { AgentPicker, ModelPicker } from "./Pickers"
 import { t } from "../lib/i18n"
 
-
-interface ModelPickerProps {
-  models: ModelInfo[]
-  value: ModelRef | null
-  onChange: (model: ModelRef) => void
-}
-
-function label(model: ModelInfo) {
-  return model.name || model.modelID || model.id
-}
-
-function ModelPicker({ models, value, onChange }: ModelPickerProps) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState("")
-  const box = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false)
-    }
-    document.addEventListener("mousedown", onDown)
-    document.addEventListener("keydown", onKey)
-    return () => {
-      document.removeEventListener("mousedown", onDown)
-      document.removeEventListener("keydown", onKey)
-    }
-  }, [open])
-
-  const grouped = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const filtered = models.filter((model) => {
-      if (!needle) return true
-      return `${model.name} ${model.modelID} ${model.providerID}`.toLowerCase().includes(needle)
-    })
-    const groups = new Map<string, ModelInfo[]>()
-    for (const model of filtered) {
-      const bucket = groups.get(model.providerID) ?? []
-      bucket.push(model)
-      groups.set(model.providerID, bucket)
-    }
-    return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [models, query])
-
-  const selected = models.find((model) => model.id === value?.id && model.providerID === value?.providerID)
-  const current = selected ? label(selected) : value?.id ?? t("модель")
-
-  return (
-    <div ref={box} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((state) => !state)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className="flex h-8 max-w-[210px] items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/20 hover:text-text"
-      >
-        <Sparkles size={12} className="shrink-0 text-accent/80" />
-        <span className="truncate">{current}</span>
-        <ChevronDown size={12} className={`shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[330px] overflow-hidden rounded-xl">
-          <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-            <Search size={13} className="text-faint" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("Найти модель")}
-              className="h-6 w-full bg-transparent text-[12px] outline-none placeholder:text-faint"
-            />
-          </div>
-          <div role="listbox" className="max-h-[290px] overflow-y-auto p-1.5">
-            {grouped.length === 0 && <p className="px-2 py-6 text-center text-[12px] text-faint">{t("Ничего не нашлось")}</p>}
-            {grouped.map(([provider, items]) => (
-              <div key={provider} className="mb-1">
-                <div className="px-2 py-1 font-mono text-[9px] uppercase tracking-[0.16em] text-faint">{provider}</div>
-                {items.slice(0, 40).map((model) => {
-                  const active = model.id === value?.id && model.providerID === value.providerID
-                  return (
-                    <button
-                      key={`${model.providerID}:${model.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onClick={() => {
-                        onChange({ id: model.id, providerID: model.providerID, variant: value?.variant })
-                        setOpen(false)
-                        setQuery("")
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
-                        active ? "bg-white/[0.08] text-text" : "text-muted hover:bg-white/[0.05] hover:text-text"
-                      }`}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{label(model)}</span>
-                      {model.limit?.context ? (
-                        <span className="shrink-0 font-mono text-[9.5px] text-faint">{compact(model.limit.context)} ctx</span>
-                      ) : null}
-                      {active && <Check size={12} className="shrink-0 text-accent" />}
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function AgentPicker({ agents, value, onChange }: { agents: AgentInfo[]; value: string; onChange: (agent: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener("mousedown", onDown)
-    return () => document.removeEventListener("mousedown", onDown)
-  }, [open])
-
-  if (agents.length === 0) return null
-
-  return (
-    <div ref={box} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((state) => !state)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/20 hover:text-text"
-      >
-        <Bot size={12} className="shrink-0 text-accent-soft/80" />
-        <span className="max-w-[110px] truncate">{value || "agent"}</span>
-        <ChevronDown size={11} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && (
-        <div role="listbox" className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[220px] rounded-xl p-1.5">
-          {agents.map((agent) => (
-            <button
-              key={agent.id}
-              type="button"
-              role="option"
-              aria-selected={agent.id === value}
-              onClick={() => {
-                onChange(agent.id)
-                setOpen(false)
-              }}
-              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
-                agent.id === value ? "bg-white/[0.08] text-text" : "text-muted hover:bg-white/[0.05] hover:text-text"
-              }`}
-            >
-              <span className="min-w-0 flex-1 truncate">{agent.name || agent.id}</span>
-              {agent.id === value && <Check size={12} className="shrink-0 text-accent" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
 
 interface ComposerProps {
   busy: boolean
@@ -206,6 +24,8 @@ interface ComposerProps {
   onSend: (text: string, attachments: Attachment[]) => void
   onStop: () => void
   disabled?: boolean
+  /** Where the unsent draft belongs: survives a reload, a crash and a session switch. */
+  draftKey?: string | null
 }
 
 export function Composer({
@@ -222,6 +42,7 @@ export function Composer({
   onSend,
   onStop,
   disabled,
+  draftKey,
 }: ComposerProps) {
   const [value, setValue] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -230,6 +51,8 @@ export function Composer({
   const [seconds, setSeconds] = useState(0)
   const [voiceError, setVoiceError] = useState<string | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const insertRef = useRef<(text: string) => void>(() => {})
+  const loadedDraft = useRef<string | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const chunks = useRef<Blob[]>([])
   const stream = useRef<MediaStream | null>(null)
@@ -268,6 +91,49 @@ export function Composer({
     return stop
   }, [])
 
+  // A draft belongs to its session: a reload or a crash must not eat typed text.
+  useEffect(() => {
+    if (!draftKey) return
+    let saved = ""
+    try {
+      saved = window.localStorage.getItem(`ocstudio.draft:${draftKey}`) ?? ""
+    } catch {
+      saved = ""
+    }
+    setValue(saved)
+    loadedDraft.current = draftKey
+  }, [draftKey])
+
+  useEffect(() => {
+    if (!draftKey || loadedDraft.current !== draftKey) return
+    const timer = window.setTimeout(() => {
+      try {
+        if (value) window.localStorage.setItem(`ocstudio.draft:${draftKey}`, value)
+        else window.localStorage.removeItem(`ocstudio.draft:${draftKey}`)
+      } catch {
+        /* private mode */
+      }
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [value, draftKey])
+
+  // The debounce above is cancelled when the composer unmounts (leaving the tab),
+  // so the last keystrokes have to be flushed synchronously on the way out.
+  const latestDraft = useRef(value)
+  latestDraft.current = value
+  useEffect(() => {
+    if (!draftKey) return
+    const key = `ocstudio.draft:${draftKey}`
+    return () => {
+      try {
+        if (latestDraft.current) window.localStorage.setItem(key, latestDraft.current)
+        else window.localStorage.removeItem(key)
+      } catch {
+        /* private mode */
+      }
+    }
+  }, [draftKey])
+
   // Whisper returns plain text: drop it at the caret, keeping the sentence readable.
   const insert = (text: string) => {
     const element = area.current
@@ -286,6 +152,17 @@ export function Composer({
       element?.setSelectionRange(caret, caret)
     })
   }
+
+  // The palette and the diff review drop text here without re-mounting the chat.
+  insertRef.current = insert
+
+  useEffect(() => {
+    const apply = (text: string) => insertRef.current(text)
+    const stopListening = onCompose(apply)
+    const pending = takeCompose()
+    if (pending) apply(pending)
+    return stopListening
+  }, [])
 
   const finish = async (type: string) => {
     release()
@@ -423,6 +300,13 @@ export function Composer({
     onSend(value, attachments)
     setValue("")
     setAttachments([])
+    if (draftKey) {
+      try {
+        window.localStorage.removeItem(`ocstudio.draft:${draftKey}`)
+      } catch {
+        /* private mode */
+      }
+    }
   }
 
   return (
@@ -430,7 +314,7 @@ export function Composer({
       <div className="glass-sunken relative rounded-2xl transition-colors duration-200 focus-within:border-white/20">
         {commandList.length > 0 && (
           <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-full overflow-hidden rounded-xl p-1.5">
-            <div className="flex items-center gap-1.5 px-2 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint">
+            <div className="flex items-center gap-1.5 px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
               <Command size={10} /> {t(" команды ")}</div>
             {commandList.map((command, index) => (
               <button
@@ -465,7 +349,7 @@ export function Composer({
                   type="button"
                   onClick={() => setAttachments((list) => list.filter((_, position) => position !== index))}
                   aria-label={t("Убрать {name}", { name: item.name })}
-                  className="shrink-0 rounded text-faint transition-colors hover:text-bad"
+                  className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-bad"
                 >
                   <X size={11} />
                 </button>
@@ -508,6 +392,7 @@ export function Composer({
           disabled={disabled}
           placeholder={disabled ? t("Сервис OpenCode недоступен — сообщение не отправить") : t("Напиши задачу агенту…  / — команды")}
           aria-label={t("Сообщение")}
+          id="composer-input"
           className="max-h-[168px] w-full resize-none bg-transparent px-4 pt-3 text-[13.5px] leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
 
@@ -571,7 +456,7 @@ export function Composer({
             skills={skills}
             onAdd={(items) => setAttachments((list) => [...list, ...items])}
           />
-          <span className="ml-auto hidden font-mono text-[9.5px] text-faint lg:block">
+          <span className="ml-auto hidden font-mono text-[10.5px] text-faint lg:block">
             {t(" Enter — отправить · Shift+Enter — строка ")}</span>
           {busy ? (
             <button
@@ -588,7 +473,7 @@ export function Composer({
               type="button"
               onClick={submit}
               disabled={(!value.trim() && attachments.length === 0) || disabled}
-              className="flex size-8 items-center justify-center rounded-lg bg-accent text-on-accent shadow-[0_8px_20px_-10px_rgba(255,61,110,0.9)] transition-all duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-faint disabled:shadow-none"
+              className="flex size-9 items-center justify-center rounded-lg bg-accent text-on-accent shadow-[0_8px_20px_-10px_rgba(255,61,110,0.9)] transition-[filter,background-color] duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:bg-accent/20 disabled:text-text/55 disabled:shadow-none"
               aria-label={t("Отправить")}
             >
               <Send size={14} />

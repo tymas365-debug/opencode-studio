@@ -17,7 +17,7 @@ function preview(theme: ThemeDef): string {
 /** Tiny winter scene used as the New Year card preview. */
 function HolidayPreview() {
   return (
-    <svg viewBox="0 0 640 104" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 size-full">
+    <svg viewBox="0 0 640 104" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false" className="absolute inset-0 size-full">
       <defs>
         <radialGradient id="hp-moon">
           <stop offset="0%" stopColor="#dbeafe" stopOpacity="0.55" />
@@ -88,7 +88,7 @@ function ThemeCard({ theme, active, onPick }: { theme: ThemeDef; active: boolean
       type="button"
       onClick={onPick}
       aria-pressed={active}
-      className={`group relative block w-full overflow-hidden rounded-2xl border text-left transition-all duration-300 hover:-translate-y-0.5 ${
+      className={`group relative block w-full overflow-hidden rounded-2xl border text-left transition-[transform,border-color,background-color] duration-300 hover:-translate-y-0.5 ${
         active ? "border-accent/50 shadow-[0_18px_44px_-26px_var(--color-accent)]" : "border-line hover:border-white/25"
       }`}
     >
@@ -117,7 +117,7 @@ function ThemeCard({ theme, active, onPick }: { theme: ThemeDef; active: boolean
         )}
 
         {theme.holiday && (
-          <div className="absolute right-3 top-3 flex items-center gap-1 rounded-full border border-white/20 bg-black/35 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-white/85">
+          <div className="absolute right-3 top-3 flex items-center gap-1 rounded-full border border-white/20 bg-black/35 px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/85">
             <Snowflake size={10} /> {t(" сезонная ")}</div>
         )}
 
@@ -152,9 +152,9 @@ export function ThemesView() {
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 xl:px-8">
+    <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 xl:px-8">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+        <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
           <Sparkles size={11} /> {THEMES.length} {t(" палитр · применяется сразу ")}</div>
         <button
           type="button"
@@ -177,7 +177,7 @@ export function ThemesView() {
         ))}
       </div>
 
-      <p className="mt-4 max-w-[70ch] px-1 font-mono text-[10px] leading-relaxed text-faint">
+      <p className="mt-4 max-w-[70ch] px-1 font-mono text-[11px] leading-relaxed text-faint">
         {t(" Палитра меняет акцент, фон и аврору — вёрстка и стекло остаются те же. Выбор запоминается и применяется до первой отрисовки, без вспышки чужой темы. ")}</p>
     </div>
   )

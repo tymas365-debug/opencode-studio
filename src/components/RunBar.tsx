@@ -32,7 +32,7 @@ export function RunBar({ activity, onBackground, onStop }: RunBarProps) {
     : t("модель думает над ответом")
 
   return (
-    <div className="relative border-t border-line/70 bg-white/[0.02] px-4 pb-2.5 pt-2" aria-live="polite">
+    <div className="relative border-t border-line/70 bg-white/[0.02] px-4 pb-2.5 pt-2">
       <div className="flex items-center gap-2.5">
         <span
           className={`grid size-7 shrink-0 place-items-center rounded-lg border ${
@@ -43,15 +43,15 @@ export function RunBar({ activity, onBackground, onStop }: RunBarProps) {
         </span>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em] text-faint">
+          <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
             <span className={transfer ? "text-warn" : ""}>{phase}</span>
             <span className="text-warn/80">{elapsed(since, now)}</span>
           </div>
-          <div className="mt-0.5 truncate text-[12px] leading-snug text-text/85" title={title}>
+          <div className="mt-0.5 truncate text-[12px] leading-snug text-text/85" title={title} aria-live="polite">
             {title}
           </div>
           {activity.detail && (
-            <div className="mt-0.5 truncate font-mono text-[10px] text-faint" title={activity.detail}>
+            <div className="mt-0.5 truncate font-mono text-[11px] text-faint" title={activity.detail}>
               {activity.detail}
             </div>
           )}
@@ -61,6 +61,7 @@ export function RunBar({ activity, onBackground, onStop }: RunBarProps) {
           <button
             type="button"
             onClick={onBackground}
+            aria-label={t("Убрать в фон и продолжать в другом чате")}
             title={t("Убрать в фон и продолжить в другом чате")}
             className="flex h-7 items-center gap-1 rounded-lg border border-line bg-white/[0.04] px-2 text-[11px] text-muted transition-colors hover:border-white/25 hover:text-text"
           >

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
-import { Download, Lock, RefreshCw, ShieldCheck, X } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Download, Lock, RefreshCw, ShieldCheck } from "lucide-react"
 import { local, type UpdateInfo } from "../lib/local"
 import { t } from "../lib/i18n"
+import { Overlay } from "./Overlay"
 
 const ATTEMPTS_KEY = "ocstudio.adminAttempts"
 const LOCK_KEY = "ocstudio.adminLock"
@@ -26,7 +26,6 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [now, setNow] = useState(Date.now())
-  const input = useRef<HTMLInputElement>(null)
 
   const locked = lockedUntil > now
   const remaining = Math.max(0, lockedUntil - now)
@@ -41,7 +40,6 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
     setAttempts(Number(window.localStorage.getItem(ATTEMPTS_KEY) || 0))
     setLockedUntil(Number(window.localStorage.getItem(LOCK_KEY) || 0))
     setNow(Date.now())
-    window.setTimeout(() => input.current?.focus(), 60)
     // The browser copy is only a mirror; the server owns the real lock.
     void local
       .adminStatus()
@@ -64,15 +62,6 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
 
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open, onClose])
-
-  useEffect(() => {
-    if (!open) return
     void local
       .update()
       .then((info) => {
@@ -81,8 +70,6 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
       })
       .catch(() => setUpdate(null))
   }, [open, token])
-
-  if (!open) return null
 
   const unlock = async () => {
     if (locked || busy || !pin.trim()) return
@@ -138,147 +125,138 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
     }
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-[90] grid place-items-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="glass-pop w-[min(460px,100%)] overflow-hidden rounded-2xl">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <span className="grid size-7 place-items-center rounded-lg border border-line bg-white/[0.04]">
-            <Lock size={13} className="text-accent" />
-          </span>
-          <div className="text-[13px] font-medium text-text">{t("Админ-панель")}</div>
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      label={t("Админ-панель")}
+      width={460}
+      icon={<Lock size={15} />}
+      title={t("Админ-панель")}
+    >
+      {!token ? (
+        <div>
+          <p className="text-[12px] leading-relaxed text-muted">{t("Введите PIN администратора.")}</p>
+          <input
+            data-autofocus
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            value={pin}
+            disabled={locked}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 8))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void unlock()
+            }}
+            placeholder={t("PIN")}
+            aria-label={t("PIN")}
+            aria-invalid={Boolean(error)}
+            aria-describedby="admin-status"
+            className="mt-3 h-10 w-full rounded-xl border border-line-field bg-black/30 px-3 font-mono text-[16px] tracking-[0.3em] text-text outline-none transition-colors placeholder:tracking-normal placeholder:text-faint focus:border-accent/70 disabled:opacity-50"
+          />
+          <div id="admin-status" aria-live="polite" className="mt-2 min-h-[18px] text-[11.5px]">
+            {locked ? (
+              <span className="text-warn">
+                {t("Доступ заблокирован. Повтори через {time}.", { time: lockLabel })}
+              </span>
+            ) : error ? (
+              <span className="text-bad">{error}</span>
+            ) : attempts > 0 ? (
+              <span className="text-warn">{t("Осталось попыток: {n}", { n: MAX_ATTEMPTS - attempts })}</span>
+            ) : (
+              <span className="text-faint">{t("Три неудачные попытки блокируют вход на 10 минут.")}</span>
+            )}
+          </div>
           <button
             type="button"
-            onClick={onClose}
-            aria-label={t("Закрыть")}
-            className="ml-auto grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-white/[0.06] hover:text-text"
+            onClick={() => void unlock()}
+            disabled={locked || busy || !pin.trim()}
+            className="mt-4 h-9 w-full rounded-xl bg-accent text-[12.5px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            <X size={14} />
+            {busy ? t("Проверяю…") : t("Войти")}
           </button>
         </div>
+      ) : (
+        <div>
+          <div className="flex items-center gap-1.5 text-[11px] text-ok">
+            <ShieldCheck size={12} />
+            {t("Доступ открыт")}
+          </div>
 
-        {!token ? (
-          <div className="px-4 py-5">
-            <p className="text-[12px] leading-relaxed text-muted">{t("Введите PIN администратора.")}</p>
+          <div className="mt-4 eyebrow">{t("Фид обновлений")}</div>
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
+            {t("Манифест update.json на любом статическом хостинге. Пользователи видят только статус обновлений.")}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
             <input
-              ref={input}
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              value={pin}
-              disabled={locked}
-              onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 8))}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void unlock()
-              }}
-              placeholder={t("PIN")}
-              aria-label={t("PIN")}
-              className="mt-3 h-10 w-full rounded-xl border border-line bg-black/30 px-3 font-mono text-[16px] tracking-[0.3em] text-text outline-none transition-colors placeholder:tracking-normal placeholder:text-faint focus:border-white/25 disabled:opacity-50"
+              value={feed}
+              onChange={(event) => setFeed(event.target.value)}
+              placeholder="https://…/update.json"
+              spellCheck={false}
+              aria-label={t("Фид обновлений")}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-line-field bg-black/25 px-2.5 font-mono text-[11px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent/70"
             />
-            <div className="mt-2 min-h-[18px] text-[11.5px]">
-              {locked ? (
-                <span className="text-warn">
-                  {t("Доступ заблокирован. Повтори через {time}.", { time: lockLabel })}
-                </span>
-              ) : error ? (
-                <span className="text-bad">{error}</span>
-              ) : attempts > 0 ? (
-                <span className="text-warn">{t("Осталось попыток: {n}", { n: MAX_ATTEMPTS - attempts })}</span>
-              ) : (
-                <span className="text-faint">{t("Три неудачные попытки блокируют вход на 10 минут.")}</span>
-              )}
-            </div>
             <button
               type="button"
-              onClick={() => void unlock()}
-              disabled={locked || busy || !pin.trim()}
-              className="mt-4 h-9 w-full rounded-xl bg-accent text-[12.5px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
+              onClick={() => void save()}
+              disabled={busy}
+              className="h-9 shrink-0 rounded-lg bg-accent px-3 text-[12px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? t("Проверяю…") : t("Войти")}
+              {saved ? t("Сохранено") : t("Сохранить")}
             </button>
           </div>
-        ) : (
-          <div className="px-4 py-5">
-            <div className="flex items-center gap-1.5 text-[11px] text-ok">
-              <ShieldCheck size={12} />
-              {t("Доступ открыт")}
-            </div>
 
-            <div className="mt-4 eyebrow">{t("Фид обновлений")}</div>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-              {t("Манифест update.json на любом статическом хостинге. Пользователи видят только статус обновлений.")}
-            </p>
-            <div className="mt-2 flex items-center gap-2">
-              <input
-                value={feed}
-                onChange={(event) => setFeed(event.target.value)}
-                placeholder="https://…/update.json"
-                spellCheck={false}
-                aria-label={t("Фид обновлений")}
-                className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-black/25 px-2.5 font-mono text-[11px] text-text outline-none transition-colors placeholder:text-faint focus:border-white/25"
-              />
-              <button
-                type="button"
-                onClick={() => void save()}
-                disabled={busy}
-                className="h-9 shrink-0 rounded-lg bg-accent px-3 text-[12px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2">
+            <span className="min-w-0 flex-1 text-[11.5px] text-muted">
+              {!update
+                ? t("не проверялись")
+                : update.error
+                  ? t("ошибка: {error}", { error: update.error })
+                  : !update.configured
+                    ? t("Фид не задан — обновления не проверяются.")
+                    : update.available
+                      ? t("доступна {version}", { version: update.latest ?? "" })
+                      : t("последняя версия ({version})", { version: update.current })}
+            </span>
+            <button
+              type="button"
+              onClick={() => void local.update().then(setUpdate).catch(() => setUpdate(null))}
+              className="flex h-7 items-center gap-1 rounded-lg border border-line px-2 text-[11px] text-muted transition-colors hover:text-text"
+            >
+              <RefreshCw size={11} />
+              {t("Проверить обновления")}
+            </button>
+            {update?.available && update.url && (
+              <a
+                href={update.url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-7 items-center gap-1 rounded-lg border border-accent/35 px-2 text-[11px] text-accent transition-colors hover:bg-accent/10"
               >
-                {saved ? t("Сохранено") : t("Сохранить")}
-              </button>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2">
-              <span className="min-w-0 flex-1 text-[11.5px] text-muted">
-                {!update
-                  ? t("не проверялись")
-                  : update.error
-                    ? t("ошибка: {error}", { error: update.error })
-                    : !update.configured
-                      ? t("Фид не задан — обновления не проверяются.")
-                      : update.available
-                        ? t("доступна {version}", { version: update.latest ?? "" })
-                        : t("последняя версия ({version})", { version: update.current })}
-              </span>
-              <button
-                type="button"
-                onClick={() => void local.update().then(setUpdate).catch(() => setUpdate(null))}
-                className="flex h-7 items-center gap-1 rounded-lg border border-line px-2 text-[11px] text-muted transition-colors hover:text-text"
-              >
-                <RefreshCw size={11} />
-                {t("Проверить обновления")}
-              </button>
-              {update?.available && update.url && (
-                <a
-                  href={update.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex h-7 items-center gap-1 rounded-lg border border-accent/35 px-2 text-[11px] text-accent transition-colors hover:bg-accent/10"
-                >
-                  <Download size={11} />
-                  {t("скачать")}
-                </a>
-              )}
-            </div>
-
-            <div className="mt-4 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setToken(null)}
-                className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
-              >
-                {t("Заблокировать")}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
-              >
-                {t("Закрыть")}
-              </button>
-            </div>
+                <Download size={11} />
+                {t("скачать")}
+              </a>
+            )}
           </div>
-        )}
-      </div>
-    </div>,
-    document.body,
+
+          <div className="mt-4 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setToken(null)}
+              className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
+            >
+              {t("Заблокировать")}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:text-text"
+            >
+              {t("Закрыть")}
+            </button>
+          </div>
+        </div>
+      )}
+    </Overlay>
   )
 }

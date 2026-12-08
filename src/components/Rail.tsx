@@ -1,28 +1,33 @@
+import { Fragment } from "react"
 import { motion } from "motion/react"
 import {
   Activity,
   BrainCircuit,
   Cpu,
+  GitPullRequest,
   LayoutDashboard,
   MessageSquare,
+  MonitorPlay,
   Palette,
   Settings,
   Terminal,
 } from "lucide-react"
 import type { Connection } from "../lib/types"
-import { t } from "../lib/i18n"
+import { t, useLang } from "../lib/i18n"
 
 
-export type ViewID = "chats" | "overview" | "models" | "skills" | "usage" | "themes" | "settings"
+export type ViewID = "chats" | "overview" | "models" | "skills" | "usage" | "github" | "preview" | "themes" | "settings"
 
-const NAV: { id: ViewID; label: string; icon: typeof MessageSquare }[] = [
-  { id: "chats", label: t("Чаты"), icon: MessageSquare },
-  { id: "overview", label: t("Обзор"), icon: LayoutDashboard },
-  { id: "models", label: t("Модели"), icon: Cpu },
-  { id: "skills", label: t("Скиллы"), icon: BrainCircuit },
-  { id: "usage", label: t("Расход"), icon: Activity },
-  { id: "themes", label: t("Темы"), icon: Palette },
-  { id: "settings", label: t("Настройки"), icon: Settings },
+const NAV: { id: ViewID; label: string; hint: string; icon: typeof MessageSquare; group: number }[] = [
+  { id: "chats", label: "Чаты", hint: "агент, поток, инструменты", icon: MessageSquare, group: 0 },
+  { id: "overview", label: "Обзор", hint: "сводка по сессиям", icon: LayoutDashboard, group: 0 },
+  { id: "models", label: "Модели", hint: "провайдеры, цены, контекст", icon: Cpu, group: 1 },
+  { id: "skills", label: "Скиллы", hint: "что умеет OpenCode", icon: BrainCircuit, group: 1 },
+  { id: "usage", label: "Расход", hint: "токены и кэш", icon: Activity, group: 1 },
+  { id: "github", label: "GitHub", hint: "проверки и PR", icon: GitPullRequest, group: 2 },
+  { id: "preview", label: "Предпросмотр", hint: "сайт внутри окна", icon: MonitorPlay, group: 2 },
+  { id: "themes", label: "Темы", hint: "палитры", icon: Palette, group: 3 },
+  { id: "settings", label: "Настройки", hint: "подключение, папка, голос", icon: Settings, group: 3 },
 ]
 
 const DOT: Record<Connection, string> = {
@@ -40,6 +45,8 @@ interface RailProps {
 }
 
 export function Rail({ view, connection, pending, working, onChange }: RailProps) {
+  // Labels are translated at render time, so switching the language needs no reload.
+  useLang()
   return (
     <nav
       aria-label={t("Разделы")}
@@ -49,16 +56,18 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
         <Terminal size={19} strokeWidth={2.2} />
       </div>
 
-      {NAV.map((item) => {
+      {NAV.map((item, index) => {
         const active = item.id === view
         const Icon = item.icon
+        const separated = index > 0 && NAV[index - 1].group !== item.group
         return (
+          <Fragment key={item.id}>
+            {separated && <div aria-hidden="true" className="my-1 h-px w-6 bg-line" />}
           <button
-            key={item.id}
             type="button"
             onClick={() => onChange(item.id)}
             aria-current={active ? "page" : undefined}
-            aria-label={item.label}
+            aria-label={t(item.label)}
             className={`group relative grid size-11 place-items-center rounded-xl transition-colors duration-200 ${
               active ? "text-white" : "text-faint hover:text-white/85"
             }`}
@@ -70,16 +79,20 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
                 className="absolute inset-0 rounded-xl border border-white/10 bg-white/[0.075]"
               />
             )}
-            {active && (
-              <span className="absolute -left-[19px] h-6 w-[2.5px] rounded-full bg-accent shadow-[0_0_12px_1px_rgba(255,61,110,0.8)]" />
-            )}
             <Icon size={19} strokeWidth={active ? 2.1 : 1.7} className="relative" />
-            <span className="pointer-events-none absolute left-full z-40 ml-3 hidden whitespace-nowrap rounded-lg border border-line bg-ink-800/95 px-2.5 py-1.5 text-[11.5px] text-text shadow-xl backdrop-blur-xl group-hover:block">
-              {item.label}
+            <span className="pointer-events-none absolute left-full z-40 ml-3 hidden whitespace-nowrap rounded-lg border border-line bg-ink-800/95 px-2.5 py-1.5 text-left shadow-xl backdrop-blur-xl group-hover:block">
+              <span className="block text-[11.5px] text-text">{t(item.label)}</span>
+              <span className="block font-mono text-[10px] text-faint">{t(item.hint)}</span>
             </span>
             {item.id === "chats" && pending > 0 && (
-              <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-accent" />
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 font-mono text-[10.5px] font-semibold leading-none text-on-accent"
+              >
+                {pending}
+              </span>
             )}
+            {item.id === "chats" && pending > 0 && <span className="sr-only">{t("Ждут разрешения: {n}", { n: pending })}</span>}
             {item.id === "chats" && working > 0 && (
               <span
                 className="pulse-dot absolute bottom-1.5 right-1.5 size-1.5 rounded-full bg-warn shadow-[0_0_8px_1px_rgba(251,191,36,0.7)]"
@@ -87,13 +100,15 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
               />
             )}
           </button>
+          </Fragment>
         )
       })}
 
       <div className="mt-auto flex flex-col items-center gap-3">
         <div className="hairline w-8" />
         <div
-          title={
+          role="status"
+          aria-label={
             connection === "online"
               ? t("Сервис OpenCode подключён")
               : connection === "connecting"

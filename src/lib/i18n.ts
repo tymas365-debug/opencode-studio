@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react"
 import { EN } from "./i18n-en"
 
 export type Lang = "ru" | "en"
@@ -30,15 +31,34 @@ export function locale(): string {
   return current === "en" ? "en-US" : "ru-RU"
 }
 
+const listeners = new Set<() => void>()
+
+export function subscribeLang(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** Re-renders the calling component when the language changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(subscribeLang, getLang, getLang)
+}
+
 export function setLang(next: Lang): void {
+  if (next === current) return
   current = next
   try {
     window.localStorage.setItem(STORAGE_KEY, next)
   } catch {
     /* private mode */
   }
-  // A reload keeps every component free of language plumbing.
-  window.location.reload()
+  try {
+    document.documentElement.lang = next
+  } catch {
+    /* not in a browser */
+  }
+  for (const listener of listeners) listener()
 }
 
 /** Russian source string is the key; unknown strings fall back to Russian. */

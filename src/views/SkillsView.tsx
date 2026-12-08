@@ -23,16 +23,28 @@ export function SkillsView({ studio, query, onAttach }: SkillsViewProps) {
   }, [needle, studio.skills])
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 xl:px-8">
+    <div tabIndex={0} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
+        <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-faint">
           {studio.skills.length} {t(" скиллов · из установленного OpenCode ")}</div>
-        <div className="flex items-center gap-1.5 font-mono text-[10px] text-faint">
+        <div className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
           <Sparkles size={11} className="text-accent/80" />
           {t(" скилл прикрепляется к следующему сообщению ")}</div>
       </div>
 
-      {skills.length === 0 ? (
+      {!studio.synced && (
+        <div aria-hidden="true" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div key={index} className="glass h-[150px] animate-pulse rounded-2xl p-4">
+              <div className="h-3 w-1/2 rounded-full bg-white/[0.07]" />
+              <div className="mt-2.5 h-2.5 w-full rounded-full bg-white/[0.05]" />
+              <div className="mt-1.5 h-2.5 w-4/5 rounded-full bg-white/[0.05]" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {studio.synced && skills.length === 0 ? (
         <div className="glass grid place-items-center rounded-2xl px-6 py-16 text-center">
           <div className="grid size-11 place-items-center rounded-2xl border border-line bg-white/[0.04]">
             <BrainCircuit size={18} className="text-accent" />
@@ -53,10 +65,10 @@ export function SkillsView({ studio, query, onAttach }: SkillsViewProps) {
                   <BrainCircuit size={14} className="text-accent" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-[13px] font-medium text-text" title={skill.name}>
+                  <h2 className="truncate text-[13px] font-medium text-text" title={skill.name}>
                     {skill.name}
-                  </h3>
-                  <div className="mt-0.5 truncate font-mono text-[9.5px] text-faint" title={skill.id}>
+                  </h2>
+                  <div className="mt-0.5 truncate font-mono text-[10.5px] text-faint" title={skill.id}>
                     {skill.id}
                   </div>
                 </div>
@@ -67,7 +79,7 @@ export function SkillsView({ studio, query, onAttach }: SkillsViewProps) {
               </p>
 
               <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-faint">skill</span>
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">skill</span>
                 <button
                   type="button"
                   onClick={() => onAttach(skill)}

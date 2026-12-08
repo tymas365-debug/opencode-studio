@@ -120,7 +120,7 @@ export function AttachMenu({ directory, skills, onAdd }: AttachMenuProps) {
             {skills.length > 0 && (
               <>
                 <div className="my-1 hairline" />
-                <div className="px-2 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint">{t("скиллы")}</div>
+                <div className="px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">{t("скиллы")}</div>
                 <div className="max-h-40 overflow-y-auto">
                   {skills.map((skill) => (
                     <MenuItem

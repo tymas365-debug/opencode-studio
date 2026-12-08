@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react"
 import { Plus, Search } from "lucide-react"
 import type { Connection } from "../lib/types"
 import { t } from "../lib/i18n"
+import { shortcut } from "../lib/keys"
 
 
 interface HeaderProps {
@@ -16,6 +16,7 @@ interface HeaderProps {
   searchable?: boolean
   actionLabel?: string
   onAction?: () => void
+  onPalette?: () => void
   children?: React.ReactNode
 }
 
@@ -37,22 +38,10 @@ export function Header({
   searchable = true,
   actionLabel,
   onAction,
+  onPalette,
   children,
 }: HeaderProps) {
-  const input = useRef<HTMLInputElement>(null)
   const status = STATUS[connection]
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault()
-        input.current?.focus()
-        input.current?.select()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [])
 
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 px-6 pb-5 pt-6 xl:px-8">
@@ -73,31 +62,37 @@ export function Header({
           <label className="group relative hidden items-center sm:flex">
             <Search size={14} className="pointer-events-none absolute left-3 text-faint" />
             <input
-              ref={input}
               value={query}
               onChange={(event) => onQuery(event.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="h-9 w-[190px] rounded-xl border border-line bg-white/[0.04] pl-8 pr-14 text-[12.5px] text-text outline-none transition-all duration-300 placeholder:text-faint focus:w-[270px] focus:border-white/20 focus:bg-white/[0.07]"
+              className="h-9 w-[200px] rounded-xl border border-line-field bg-white/[0.04] pl-8 pr-14 text-[12.5px] text-text outline-none transition-colors duration-150 placeholder:text-faint focus:border-accent/60 focus:bg-white/[0.07] lg:w-[240px]"
             />
-            <kbd className="pointer-events-none absolute right-2.5 rounded-md border border-line bg-black/30 px-1.5 py-0.5 font-mono text-[9.5px] text-faint">
-              ⌘K
-            </kbd>
+            <button
+              type="button"
+              onClick={onPalette}
+              title={t("Командная палитра: {key}", { key: `${shortcut("K")} / Alt+K` })}
+              aria-label={t("Открыть командную палитру")}
+              className="absolute right-2 rounded-md border border-line bg-black/30 px-1.5 py-0.5 font-mono text-[10.5px] text-faint transition-colors hover:border-line-strong hover:text-text"
+            >
+              {shortcut("K")}
+            </button>
           </label>
         )}
         <span
-          className={`hidden h-9 items-center gap-1.5 rounded-xl border border-line bg-white/[0.03] px-2.5 font-mono text-[10px] uppercase tracking-[0.14em] md:flex ${status.tone}`}
-          title={t("Сервис OpenCode: {status}", { status: connection })}
+          role="status"
+          className={`hidden h-9 items-center gap-1.5 rounded-xl border border-line bg-white/[0.03] px-2.5 font-mono text-[11px] uppercase tracking-[0.14em] md:flex ${status.tone}`}
         >
-          <span className={`size-1.5 rounded-full ${status.dot}`} />
+          <span aria-hidden="true" className={`size-1.5 rounded-full ${status.dot}`} />
           {status.label}
+          <span className="sr-only">{t("Сервис OpenCode: {status}", { status: connection })}</span>
         </span>
 
         {actionLabel && onAction && (
           <button
             type="button"
             onClick={onAction}
-            className="flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[12.5px] font-medium text-on-accent shadow-[0_8px_24px_-10px_rgba(255,61,110,0.95)] transition-transform duration-200 hover:-translate-y-px hover:brightness-110 active:translate-y-0"
+            className="flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-medium text-on-accent shadow-[0_8px_24px_-10px_rgba(255,61,110,0.95)] transition-[transform,filter] duration-200 hover:-translate-y-px hover:brightness-110 active:translate-y-0"
           >
             <Plus size={15} strokeWidth={2.4} />
             {actionLabel}

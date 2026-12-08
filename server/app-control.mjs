@@ -273,6 +273,279 @@ export async function ensureService() {
   return { started: false, reason: "timeout", pid: child.pid }
 }
 
+// ---- usage history -------------------------------------------------------
+// Session totals are cumulative, so the server keeps the last value it saw per
+// session and books only the difference into today's bucket. Restarts, deleted
+// sessions and a wiped cache therefore never double-count or lose a day.
+
+const dataDir = () =>
+  process.env.STUDIO_DATA_DIR || path.join(process.env.APPDATA || os.homedir(), "OpenCode Studio")
+
+const usageFile = () => path.join(dataDir(), "usage.json")
+
+function dayKey(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function emptyUsage() {
+  return { version: 1, days: {}, seen: {} }
+}
+
+function readUsage() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(usageFile(), "utf8"))
+    if (!parsed || typeof parsed !== "object") return emptyUsage()
+    return {
+      version: 1,
+      days: parsed.days && typeof parsed.days === "object" ? parsed.days : {},
+      seen: parsed.seen && typeof parsed.seen === "object" ? parsed.seen : {},
+    }
+  } catch {
+    return emptyUsage()
+  }
+}
+
+function writeUsage(value) {
+  const target = usageFile()
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  const temporary = `${target}.${process.pid}.tmp`
+  fs.writeFileSync(temporary, JSON.stringify(value), "utf8")
+  fs.renameSync(temporary, target)
+}
+
+const numeric = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0)
+
+function recordUsage(entries) {
+  const usage = readUsage()
+  let changed = false
+  for (const entry of entries) {
+    const id = String(entry?.id || "")
+    if (!id) continue
+    const current = {
+      cost: numeric(entry.cost),
+      input: numeric(entry.input),
+      output: numeric(entry.output),
+      cache: numeric(entry.cache),
+      updated: numeric(entry.updated) || Date.now(),
+    }
+    const previous = usage.seen[id]
+    // A lower total means the session was wiped or replaced: start a new baseline.
+    const baseline =
+      previous && current.cost + 1e-9 >= previous.cost && current.input + current.cache >= (previous.input + previous.cache)
+        ? previous
+        : { cost: 0, input: 0, output: 0, cache: 0 }
+    const delta = {
+      cost: Math.max(0, current.cost - baseline.cost),
+      input: Math.max(0, current.input - baseline.input),
+      output: Math.max(0, current.output - baseline.output),
+      cache: Math.max(0, current.cache - baseline.cache),
+    }
+    if (delta.cost || delta.input || delta.output || delta.cache) {
+      const key = dayKey(new Date(current.updated))
+      const day = usage.days[key] || { cost: 0, input: 0, output: 0, cache: 0, sessions: 0 }
+      day.cost += delta.cost
+      day.input += delta.input
+      day.output += delta.output
+      day.cache += delta.cache
+      day.sessions += 1
+      usage.days[key] = day
+      changed = true
+    }
+    usage.seen[id] = current
+    changed = true
+  }
+  if (changed) {
+    const ids = Object.keys(usage.seen)
+    if (ids.length > 4000) {
+      ids
+        .sort((a, b) => (usage.seen[a].updated ?? 0) - (usage.seen[b].updated ?? 0))
+        .slice(0, ids.length - 4000)
+        .forEach((id) => delete usage.seen[id])
+    }
+    writeUsage(usage)
+  }
+  return usage
+}
+
+function usageHistory(days = 30) {
+  const usage = readUsage()
+  const out = []
+  const today = new Date()
+  for (let index = days - 1; index >= 0; index -= 1) {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - index)
+    const key = dayKey(date)
+    const day = usage.days[key] || { cost: 0, input: 0, output: 0, cache: 0, sessions: 0 }
+    out.push({ date: key, ...day })
+  }
+  return out
+}
+
+// ---- machine readings ----------------------------------------------------
+
+function run(file, args, timeout = 2500) {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout }, (error, stdout) => {
+      resolve(error ? null : String(stdout || ""))
+    })
+  })
+}
+
+async function gpuReadings() {
+  const output = await run("nvidia-smi", [
+    "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+    "--format=csv,noheader,nounits",
+  ])
+  if (!output) return []
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.split(",").map((part) => part.trim()))
+    .filter((parts) => parts.length >= 5 && parts[0])
+    .map(([name, used, total, utilization, temperature]) => ({
+      name,
+      used: numeric(used),
+      total: numeric(total),
+      utilization: numeric(utilization),
+      temperature: numeric(temperature),
+    }))
+}
+
+async function ollamaReadings() {
+  try {
+    const response = await fetch("http://127.0.0.1:11434/api/ps", { signal: AbortSignal.timeout(1500) })
+    if (!response.ok) return { online: true, models: [] }
+    const payload = await response.json()
+    const models = Array.isArray(payload?.models)
+      ? payload.models.map((model) => ({
+          name: String(model.name || model.model || ""),
+          size: numeric(model.size),
+          vram: numeric(model.size_vram),
+          expiresAt: model.expires_at || null,
+        }))
+      : []
+    return { online: true, models }
+  } catch {
+    return { online: false, models: [] }
+  }
+}
+
+async function unloadModel(model) {
+  if (!model) return { ok: false, error: "model-required" }
+  try {
+    const response = await fetch("http://127.0.0.1:11434/api/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, keep_alive: 0 }),
+      signal: AbortSignal.timeout(4000),
+    })
+    return { ok: response.ok, status: response.status }
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) }
+  }
+}
+
+// ---- GitHub through the gh CLI -------------------------------------------
+// No shell: every argument is passed as an array, so a branch name cannot
+// become a command. The token never leaves gh's own storage.
+
+function runCli(file, args, cwd, timeout = 15000) {
+  return new Promise((resolve) => {
+    execFile(
+      file,
+      args,
+      { cwd, windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+          code: error?.code ?? 0,
+        })
+      },
+    )
+  })
+}
+
+function safeDirectory(value) {
+  try {
+    const directory = String(value || "")
+    if (!directory || !fs.existsSync(directory) || !fs.statSync(directory).isDirectory()) return null
+    return directory
+  } catch {
+    return null
+  }
+}
+
+function parseJson(text, fallback) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return fallback
+  }
+}
+
+async function githubStatus(cwd) {
+  const version = await runCli("gh", ["--version"], cwd, 5000)
+  if (!version.ok) return { installed: false, authenticated: false, cwd }
+
+  const auth = await runCli("gh", ["auth", "status"], cwd, 10000)
+  const login = auth.ok ? (await runCli("gh", ["api", "user", "--jq", ".login"], cwd, 10000)).stdout.trim() : ""
+
+  const repoResult = await runCli(
+    "gh",
+    ["repo", "view", "--json", "nameWithOwner,defaultBranchRef,url"],
+    cwd,
+    12000,
+  )
+  const repo = repoResult.ok ? parseJson(repoResult.stdout, null) : null
+  const branch = (await runCli("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 6000)).stdout.trim()
+  const dirty = (await runCli("git", ["status", "--porcelain"], cwd, 8000)).stdout
+    .split(/\r?\n/)
+    .filter(Boolean).length
+
+  return {
+    installed: true,
+    authenticated: auth.ok,
+    login: login || null,
+    error: auth.ok ? null : auth.stderr.trim().slice(0, 500) || null,
+    cwd,
+    repo,
+    branch: branch || null,
+    dirty,
+  }
+}
+
+async function githubPulls(cwd) {
+  const result = await runCli(
+    "gh",
+    [
+      "pr",
+      "list",
+      "--json",
+      "number,title,state,isDraft,headRefName,url,updatedAt,statusCheckRollup",
+      "--limit",
+      "20",
+    ],
+    cwd,
+    20000,
+  )
+  if (!result.ok) return { ok: false, error: result.stderr.trim().slice(0, 600), pulls: [] }
+  return { ok: true, pulls: parseJson(result.stdout, []) }
+}
+
+async function githubCreate(cwd, payload) {
+  const title = String(payload?.title || "").trim()
+  const body = String(payload?.body || "")
+  if (!title) return { ok: false, error: "нужен заголовок PR" }
+  const args = ["pr", "create", "--title", title, "--body", body]
+  if (payload?.base) args.push("--base", String(payload.base))
+  const result = await runCli("gh", args, cwd, 30000)
+  const url = (result.stdout.match(/https?:\/\/\S+/) || [])[0] || null
+  return result.ok
+    ? { ok: true, url, output: result.stdout.trim() }
+    : { ok: false, error: (result.stderr || result.stdout).trim().slice(0, 800) }
+}
+
 export function localApi() {
   let adminToken = null
   let adminExpires = 0
@@ -399,6 +672,62 @@ export function localApi() {
         settings.updateFeed = value
         writeSettings(settings)
         return json(res, 200, { ok: true, feed: value })
+      }
+
+      if (url === "/local/usage" && req.method === "GET") {
+        return json(res, 200, { days: usageHistory(30) })
+      }
+
+      if (url === "/local/usage" && req.method === "POST") {
+        let payload = null
+        try {
+          payload = JSON.parse(await readBody(req, 512 * 1024))
+        } catch {
+          payload = null
+        }
+        const sessions = Array.isArray(payload?.sessions) ? payload.sessions : []
+        if (sessions.length > 2000) sessions.length = 2000
+        recordUsage(sessions)
+        return json(res, 200, { ok: true, days: usageHistory(30) })
+      }
+
+      if (url === "/local/machine" && req.method === "GET") {
+        const [gpu, ollama] = await Promise.all([gpuReadings(), ollamaReadings()])
+        return json(res, 200, { gpu, ollama })
+      }
+
+      if (url === "/local/machine/unload" && req.method === "POST") {
+        let model = ""
+        try {
+          model = String(JSON.parse(await readBody(req)).model || "")
+        } catch {
+          model = ""
+        }
+        return json(res, 200, await unloadModel(model))
+      }
+
+      if (url === "/local/github/status" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { error: "bad-cwd" })
+        return json(res, 200, await githubStatus(cwd))
+      }
+
+      if (url === "/local/github/pulls" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { error: "bad-cwd" })
+        return json(res, 200, await githubPulls(cwd))
+      }
+
+      if (url === "/local/github/create" && req.method === "POST") {
+        let payload = {}
+        try {
+          payload = JSON.parse(await readBody(req))
+        } catch {
+          payload = {}
+        }
+        const cwd = safeDirectory(payload.cwd)
+        if (!cwd) return json(res, 400, { error: "bad-cwd" })
+        return json(res, 200, await githubCreate(cwd, payload))
       }
 
       if (url === "/local/service/ensure" && req.method === "POST") {

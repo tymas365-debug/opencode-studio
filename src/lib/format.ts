@@ -87,7 +87,8 @@ export function duration(from: number | undefined, to: number | undefined): stri
   const ms = Math.max(0, end - from)
   if (ms < 1000) return t("{n} мс", { n: ms })
   if (ms < 60_000) return t("{n} с", { n: (ms / 1000).toFixed(1) })
-  return t("{n} мин {s} с", { n: Math.floor(ms / 60_000), s: Math.round((ms % 60_000) / 1000) })
+  if (ms < 3_600_000) return t("{n} мин {s} с", { n: Math.floor(ms / 60_000), s: Math.round((ms % 60_000) / 1000) })
+  return t("{n} ч {s} мин", { n: Math.floor(ms / 3_600_000), s: Math.floor((ms % 3_600_000) / 60_000) })
 }
 
 export function bytes(value: number | undefined): string {

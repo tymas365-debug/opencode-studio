@@ -1,4 +1,6 @@
 import { defineConfig, devices } from "@playwright/test"
+import os from "node:os"
+import path from "node:path"
 
 const PORT = Number(process.env.STUDIO_TEST_PORT || 5399)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -36,6 +38,8 @@ export default defineConfig({
       STUDIO_ADMIN_PIN: "test-4242",
       STUDIO_ADMIN_LOCK_MS: "2500",
       STUDIO_UPDATE_FEED: "",
+      // Keep the run's spend history away from the real %APPDATA% of the machine.
+      STUDIO_DATA_DIR: path.join(os.tmpdir(), "ocstudio-tests"),
     },
   },
 })

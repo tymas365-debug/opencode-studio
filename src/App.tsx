@@ -19,12 +19,21 @@ import { OverviewView } from "./views/OverviewView"
 import { SettingsView } from "./views/SettingsView"
 import { SkillsView } from "./views/SkillsView"
 import { UsageView } from "./views/UsageView"
+import { GithubView } from "./views/GithubView"
+import { PreviewView } from "./views/PreviewView"
 import type { SkillInfo } from "./lib/types"
 import { queueSkill } from "./lib/skillQueue"
-import { t } from "./lib/i18n"
+import { queueCompose } from "./lib/composeQueue"
+import { useAutoDismiss } from "./lib/useAutoDismiss"
+import { t, useLang } from "./lib/i18n"
+import { CommandPalette } from "./components/CommandPalette"
+import { MultiRunBar } from "./components/MultiRunBar"
+import { hasPricing } from "./lib/cost"
+import { useAttention } from "./hooks/useAttention"
 
 
-const HEADERS: Record<ViewIdKey, { index: string; eyebrow: string; title: string; subtitle: string; placeholder: string }> = {
+// Built per render: the language switch re-renders the tree without a reload.
+const headers = (): Record<ViewIdKey, { index: string; eyebrow: string; title: string; subtitle: string; placeholder: string }> => ({
   chats: {
     index: "// 01",
     eyebrow: t("чаты"),
@@ -57,28 +66,43 @@ const HEADERS: Record<ViewIdKey, { index: string; eyebrow: string; title: string
     index: "// 05",
     eyebrow: t("расход"),
     title: t("Расход"),
-    subtitle: t("Токены и стоимость по каждой сессии. Кэш показан отдельно — именно он чаще всего определяет счёт."),
+    subtitle: t("Токены и кэш по каждой сессии. Если провайдер не выставляет цену, показываем объём, а не деньги."),
     placeholder: t("Поиск по сессиям"),
   },
-  themes: {
+  github: {
     index: "// 06",
+    eyebrow: t("github"),
+    title: t("GitHub"),
+    subtitle: t("Репозиторий, ветка, пул-реквесты и проверки через gh. Упавшие проверки уходят агенту одним нажатием."),
+    placeholder: t("Поиск"),
+  },
+  preview: {
+    index: "// 07",
+    eyebrow: t("предпросмотр"),
+    title: t("Предпросмотр"),
+    subtitle: t("Локальная страница рядом с чатом: выбери элемент, получи его селектор и стили, отправь агенту вместе с ошибками консоли."),
+    placeholder: t("Поиск"),
+  },
+  themes: {
+    index: "// 08",
     eyebrow: t("темы"),
     title: t("Темы"),
     subtitle: t("Палитры интерфейса. Акцент, фон и аврора меняются сразу; выбор запоминается."),
     placeholder: t("Поиск"),
   },
   settings: {
-    index: "// 07",
+    index: "// 09",
     eyebrow: t("настройки"),
     title: t("Настройки"),
-    subtitle: t("Подключение к сервису и рабочая папка для новых сессий."),
+    subtitle: t("Подключение, рабочая папка, голос, диагностика и обновления."),
     placeholder: t("Поиск"),
   },
-}
+})
 
 type ViewIdKey = ViewID
 
 export default function App() {
+  useLang()
   const studio = useStudio()
   const { theme } = useTheme()
   const voice = useVoice()
@@ -86,6 +110,11 @@ export default function App() {
   const clearVoiceError = voice.clearError
   const [view, setView] = useState<ViewIdKey>("chats")
   const [query, setQuery] = useState("")
+  const [palette, setPalette] = useState(false)
+  const [diffSignal, setDiffSignal] = useState(0)
+  const [splitSignal, setSplitSignal] = useState(0)
+  const [runSignal, setRunSignal] = useState(0)
+  const [goalSignal, setGoalSignal] = useState(0)
   const [onboarding, setOnboarding] = useState(() => {
     try {
       return window.localStorage.getItem("ocstudio.onboarded") !== "1"
@@ -94,6 +123,22 @@ export default function App() {
     }
   })
   const autoPicked = useRef(false)
+
+  useAttention(studio, voice.speak)
+
+  // One shortcut for everything: Ctrl/Cmd+K (Alt+K in the browser) opens the palette.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey || event.altKey) && !event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault()
+        setPalette((current) => !current)
+      } else if (event.key === "Escape") {
+        setPalette(false)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 
   const finishOnboarding = () => {
     setOnboarding(false)
@@ -113,17 +158,8 @@ export default function App() {
     studio.selectSession(studio.sessions[0].id)
   }, [studio.activeID, studio.sessions, studio.selectSession])
 
-  useEffect(() => {
-    if (!studio.actionError) return
-    const timer = window.setTimeout(() => studio.dismissError(), 7000)
-    return () => window.clearTimeout(timer)
-  }, [studio.actionError, studio.dismissError])
-
-  useEffect(() => {
-    if (!voiceError) return
-    const timer = window.setTimeout(clearVoiceError, 8000)
-    return () => window.clearTimeout(timer)
-  }, [voiceError, clearVoiceError])
+  const errorTimer = useAutoDismiss(Boolean(studio.actionError), studio.dismissError, 7000)
+  const voiceTimer = useAutoDismiss(Boolean(voiceError), clearVoiceError, 8000)
 
   // Optional: get the desktop window out of the way as soon as this app opens.
   useEffect(() => {
@@ -142,7 +178,7 @@ export default function App() {
     }
   }, [])
 
-  const header = HEADERS[view]
+  const header = headers()[view]
   const searchable = view === "chats" || view === "models" || view === "usage" || view === "skills"
   const openSession = (id: string) => {
     studio.selectSession(id)
@@ -156,6 +192,12 @@ export default function App() {
 
   return (
     <div className="relative flex h-dvh overflow-hidden">
+      <a
+        href="#view"
+        className="sr-only rounded-lg border border-line bg-[#12101a] px-3 py-2 text-[12px] text-text focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[95]"
+      >
+        {t("Перейти к содержимому")}
+      </a>
       <WinterScene />
       <Aurora />
       {theme === "newyear" && <Snow />}
@@ -163,12 +205,7 @@ export default function App() {
       <Rail view={view} connection={studio.connection} pending={studio.permissions.length} working={studio.working} onChange={setView} />
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <motion.div
-          key={`header-${view}`}
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-        >
+        <div>
           <Header
             index={header.index}
             eyebrow={header.eyebrow}
@@ -180,9 +217,18 @@ export default function App() {
             searchPlaceholder={header.placeholder}
             searchable={searchable}
             actionLabel={view === "chats" ? t("Новый чат") : undefined}
-            onAction={view === "chats" ? () => void studio.createSession() : undefined}
+            onPalette={() => setPalette(true)}
+            onAction={
+              view === "chats"
+                ? () => {
+                    void studio.createSession().then(() => {
+                      window.setTimeout(() => document.getElementById("composer-input")?.focus(), 120)
+                    })
+                  }
+                : undefined
+            }
           />
-        </motion.div>
+        </div>
 
         {studio.connection === "offline" && view !== "settings" && (
           <div className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-bad/30 bg-bad/[0.07] px-3.5 py-2.5 text-[12px] text-bad xl:mx-8">
@@ -211,17 +257,42 @@ export default function App() {
           </div>
         )}
 
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
+'        {studio.runs.length > 0 && (
+          <div className="mx-6 mb-3 xl:mx-8">
+            <MultiRunBar
+              runs={studio.runs}
+              sessions={studio.sessions}
+              activity={studio.activity}
+              priced={hasPricing(studio.sessions, studio.totals?.cost)}
+              onOpen={openSession}
+              onStop={(runID) => void studio.stopRun(runID)}
+              onClear={studio.clearRun}
+              onKeep={studio.keepRun}
+            />
+          </div>
+        )}
+
+        <AnimatePresence mode="popLayout" initial={false}>'
+          <motion.main
+            id="view"
+            tabIndex={-1}
             key={view}
-            initial={{ opacity: 0, y: 12 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-            className="flex min-h-0 flex-1 flex-col"
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="flex min-h-0 flex-1 flex-col outline-none"
           >
-            {view === "chats" && <ChatsView studio={studio} query={query} festive={theme === "newyear"} />}
-            {view === "overview" && <OverviewView studio={studio} onOpen={openSession} festive={theme === "newyear"} />}
+            {view === "chats" && <ChatsView
+              studio={studio}
+              query={query}
+              onQuery={setQuery}
+              openDiffSignal={diffSignal}
+              openSplitSignal={splitSignal}
+              openRunSignal={runSignal}
+              openGoalSignal={goalSignal}
+            />}
+            {view === "overview" && <OverviewView studio={studio} onOpen={openSession} />}
             {view === "models" && (
               <ModelsView
                 studio={studio}
@@ -235,15 +306,33 @@ export default function App() {
             )}
             {view === "skills" && <SkillsView studio={studio} query={query} onAttach={attachSkill} />}
             {view === "usage" && <UsageView studio={studio} query={query} onOpen={openSession} />}
+            {view === "github" && (
+              <GithubView
+                studio={studio}
+                onSendToAgent={(text) => {
+                  queueCompose(text)
+                  setView("chats")
+                }}
+              />
+            )}
+            {view === "preview" && (
+              <PreviewView
+                onSendToAgent={(text) => {
+                  queueCompose(text)
+                  setView("chats")
+                }}
+              />
+            )}
             {view === "themes" && <ThemesView />}
             {view === "settings" && <SettingsView studio={studio} />}
-          </motion.div>
+          </motion.main>
         </AnimatePresence>
       </div>
 
       {studio.actionError && (
         <div
           role="alert"
+          {...errorTimer}
           className="pointer-events-auto fixed bottom-5 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 items-start gap-2.5 rounded-xl border border-bad/35 bg-[#1a0d12]/95 px-3.5 py-2.5 text-[12.5px] text-bad shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl"
         >
           <TriangleAlert size={15} className="mt-0.5 shrink-0" />
@@ -252,7 +341,7 @@ export default function App() {
             type="button"
             onClick={studio.dismissError}
             aria-label={t("Закрыть уведомление")}
-            className="shrink-0 rounded p-0.5 text-bad/70 transition-colors hover:text-bad"
+            className="grid size-6 shrink-0 place-items-center rounded text-bad/70 transition-colors hover:text-bad"
           >
             <X size={13} />
           </button>
@@ -261,6 +350,7 @@ export default function App() {
       {voiceError && (
         <div
           role="alert"
+          {...voiceTimer}
           className="pointer-events-auto fixed bottom-5 right-5 z-50 flex max-w-[420px] items-start gap-2.5 rounded-xl border border-bad/35 bg-[#1a0d12]/95 px-3.5 py-2.5 text-[12.5px] text-bad shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl"
         >
           <TriangleAlert size={15} className="mt-0.5 shrink-0" />
@@ -269,7 +359,7 @@ export default function App() {
             type="button"
             onClick={clearVoiceError}
             aria-label={t("Закрыть уведомление")}
-            className="shrink-0 rounded p-0.5 text-bad/70 transition-colors hover:text-bad"
+            className="grid size-6 shrink-0 place-items-center rounded text-bad/70 transition-colors hover:text-bad"
           >
             <X size={13} />
           </button>
@@ -283,6 +373,18 @@ export default function App() {
           finishOnboarding()
           setView("settings")
         }}
+      />
+
+      <CommandPalette
+        open={palette}
+        onClose={() => setPalette(false)}
+        studio={studio}
+        onView={setView}
+        onDiff={() => setDiffSignal((current) => current + 1)}
+        onSplit={() => setSplitSignal((current) => current + 1)}
+        onRun={() => setRunSignal((current) => current + 1)}
+        onGoal={() => setGoalSignal((current) => current + 1)}
+        onComposeFocus={() => document.getElementById("composer-input")?.focus()}
       />
     </div>
   )

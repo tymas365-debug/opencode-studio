@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test"
 import { primeStorage } from "./helpers"
 
-const SECTIONS = ["Chats", "Overview", "Models", "Skills", "Usage", "Themes", "Settings"]
+const SECTIONS = ["Chats", "Overview", "Models", "Skills", "Usage", "GitHub", "Preview", "Themes", "Settings"]
 
 test.describe("shell", () => {
   test("opens with a token and without uncaught errors", async ({ page }) => {

@@ -47,7 +47,7 @@ export function BackgroundBar({ jobs, onOpen, onDismiss }: BackgroundBarProps) {
                 <Check size={11} className="shrink-0 text-ok" />
               )}
               <span className="truncate text-[11px] text-text/85">{title}</span>
-              <span className="shrink-0 font-mono text-[9.5px] text-faint">
+              <span className="shrink-0 font-mono text-[10.5px] text-faint">
                 {busy ? elapsed(job.activity?.started, now) : t("готово")}
               </span>
             </button>

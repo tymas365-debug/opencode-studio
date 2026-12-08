@@ -49,6 +49,74 @@ export interface Transcript {
   ms?: number
 }
 
+export interface UsageDay {
+  date: string
+  cost: number
+  input: number
+  output: number
+  cache: number
+  sessions: number
+}
+
+export interface MotionSnapshot {
+  id: string
+  cost?: number
+  tokens?: { input?: number; output?: number; cache?: { read?: number; write?: number } }
+  updated?: number
+}
+
+export interface GpuReading {
+  name: string
+  used: number
+  total: number
+  utilization: number
+  temperature: number
+}
+
+export interface OllamaModel {
+  name: string
+  size: number
+  vram: number
+  expiresAt?: string | null
+}
+
+export interface MachineReadings {
+  gpu: GpuReading[]
+  ollama: { online: boolean; models: OllamaModel[] }
+}
+
+export interface GithubCheck {
+  name?: string
+  context?: string
+  state?: string
+  status?: string
+  conclusion?: string
+  detailsUrl?: string
+  targetUrl?: string
+}
+
+export interface GithubPull {
+  number: number
+  title: string
+  state: string
+  isDraft?: boolean
+  headRefName?: string
+  url: string
+  updatedAt?: string
+  statusCheckRollup?: GithubCheck[]
+}
+
+export interface GithubStatus {
+  installed: boolean
+  authenticated: boolean
+  login?: string | null
+  error?: string | null
+  cwd?: string
+  repo?: { nameWithOwner: string; url: string; defaultBranchRef?: { name?: string } } | null
+  branch?: string | null
+  dirty?: number
+}
+
 import { studioHeaders } from "./token"
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -134,6 +202,29 @@ export const local = {
       method: "POST",
       headers: { "content-type": audio.type || "audio/wav" },
       body: audio,
+    }),
+  usage: () => call<{ days: UsageDay[] }>("/local/usage"),
+  recordUsage: (sessions: MotionSnapshot[]) =>
+    call<{ ok: boolean; days: UsageDay[] }>("/local/usage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessions }),
+    }),
+  machine: () => call<MachineReadings>("/local/machine"),
+  unload: (model: string) =>
+    call<{ ok: boolean; error?: string }>("/local/machine/unload", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model }),
+    }),
+  githubStatus: (cwd: string) => call<GithubStatus>(`/local/github/status?cwd=${encodeURIComponent(cwd)}`),
+  githubPulls: (cwd: string) =>
+    call<{ ok: boolean; pulls: GithubPull[]; error?: string }>(`/local/github/pulls?cwd=${encodeURIComponent(cwd)}`),
+  githubCreate: (input: { cwd: string; title: string; body: string; base?: string }) =>
+    call<{ ok: boolean; url?: string | null; error?: string; output?: string }>("/local/github/create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
     }),
 }
 

@@ -5,7 +5,7 @@ import { useVoice } from "../lib/voice"
 import type { AssistantPart, LiveMessage, MessageInfo } from "../lib/types"
 import { ActivityMenu, ThoughtChip, ToolDetail, type RenderTool } from "./Activity"
 import { Markdown } from "./Markdown"
-import { t } from "../lib/i18n"
+import { t, useLang } from "../lib/i18n"
 
 
 type Part =
@@ -75,7 +75,7 @@ function SpeakButton({ text }: { text: string }) {
       onClick={() => (active ? void stop() : void speak(text))}
       aria-label={active ? t("Остановить озвучку") : t("Озвучить ответ")}
       title={active ? t("Остановить озвучку · Ctrl+Shift+L") : t("Озвучить ответ · Ctrl+Shift+L")}
-      className={`grid size-7 place-items-center rounded-md border transition-all duration-200 focus-visible:opacity-100 ${
+      className={`grid size-7 place-items-center rounded-md border transition-[color,background-color,border-color,opacity] duration-200 focus-visible:opacity-100 ${
         active
           ? "border-accent/45 bg-accent/12 text-accent opacity-100"
           : "border-line bg-white/[0.03] text-faint opacity-0 hover:text-text group-hover/msg:opacity-100"
@@ -98,7 +98,7 @@ function CopyButton({ text }: { text: string }) {
         })
       }}
       aria-label={t("Скопировать ответ")}
-      className="grid size-7 place-items-center rounded-md border border-line bg-white/[0.03] text-faint opacity-0 transition-all duration-200 hover:text-text group-hover/msg:opacity-100 focus-visible:opacity-100"
+      className="grid size-7 place-items-center rounded-md border border-line bg-white/[0.03] text-faint opacity-0 transition-[color,background-color,border-color,opacity] duration-200 hover:text-text group-hover/msg:opacity-100 focus-visible:opacity-100"
     >
       {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
     </button>
@@ -110,19 +110,27 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
 
   const segments = useMemo(() => {
     const tools = parts.filter((part) => part.kind === "tool").map((part) => part.tool)
+    // Every reasoning part of the message collapses into one pill: a long session
+    // would otherwise stack dozens of identical chips above the answer.
+    const reasoning = parts
+      .filter((part): part is Extract<Part, { kind: "reasoning" }> => part.kind === "reasoning")
+      .map((part) => part.text)
     const result: (
       | { kind: "text"; key: string; text: string }
-      | { kind: "reasoning"; key: string; text: string }
+      | { kind: "reasoning"; key: string; texts: string[] }
       | { kind: "tools"; key: string; tools: RenderTool[] }
     )[] = []
     let toolsPlaced = false
+    let reasoningPlaced = false
     for (const part of parts) {
       if (part.kind === "tool") {
         if (toolsPlaced) continue
         toolsPlaced = true
         result.push({ kind: "tools", key: part.key, tools })
       } else if (part.kind === "reasoning") {
-        result.push({ kind: "reasoning", key: part.key, text: part.text })
+        if (reasoningPlaced) continue
+        reasoningPlaced = true
+        result.push({ kind: "reasoning", key: part.key, texts: reasoning })
       } else {
         result.push({ kind: "text", key: part.key, text: part.text })
       }
@@ -141,7 +149,7 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
             return (
               <ThoughtChip
                 key={segment.key}
-                text={segment.text}
+                texts={segment.texts}
                 streaming={streaming && index === segments.length - 1}
               />
             )
@@ -190,19 +198,19 @@ function AssistantFrame({
       <div className="min-w-0 flex-1">
         <div className="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="text-[12.5px] font-medium text-text">OpenCode</span>
-          {model && <span className="font-mono text-[10px] tracking-[0.04em] text-faint">{model}</span>}
+          {model && <span className="font-mono text-[11px] tracking-[0.04em] text-faint">{model}</span>}
           {agent && agent !== "build" && (
-            <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-px font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted">
+            <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-px font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted">
               {agent}
             </span>
           )}
-          {time ? <span className="font-mono text-[10px] text-faint/80">{clock(time)}</span> : null}
+          {time ? <span className="font-mono text-[11px] text-faint">{clock(time)}</span> : null}
           {typeof cost === "number" && cost > 0 && (
-            <span className="font-mono text-[10px] text-faint/80">{money(cost)}</span>
+            <span className="font-mono text-[11px] text-faint">{money(cost)}</span>
           )}
           <span className="ml-auto flex items-center gap-1.5">
             {streaming && (
-              <span className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-accent/80">{t("печатает")}</span>
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-accent/80">{t("печатает")}</span>
             )}
             {plain && <SpeakButton text={plain} />}
             {plain && <CopyButton text={plain} />}
@@ -229,12 +237,13 @@ function AssistantFrame({
 }
 
 function MessageItemInner({ message }: { message: MessageInfo }) {
+  useLang()
   if (message.type === "user") {
     return (
       <div className="flex justify-end">
         <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-gradient-to-br from-accent/[0.19] to-accent-soft/[0.09] px-4 py-2.5 shadow-[0_10px_30px_-22px_rgba(255,61,110,0.9)]">
           <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-text">{message.text}</p>
-          <div className="mt-1 text-right font-mono text-[9.5px] text-faint">{clock(message.time?.created)}</div>
+          <div className="mt-1 text-right font-mono text-[10.5px] text-faint">{clock(message.time?.created)}</div>
         </div>
       </div>
     )
@@ -269,13 +278,14 @@ function MessageItemInner({ message }: { message: MessageInfo }) {
   return (
     <div className="flex items-center gap-2 py-0.5">
       <span className="hairline flex-1" />
-      <span className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-faint">{label}</span>
+      <span className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-faint">{label}</span>
       <span className="hairline flex-1" />
     </div>
   )
 }
 
 function MessageGroupInner({ messages }: { messages: MessageInfo[] }) {
+  useLang()
   const first = messages[0]
   const last = messages[messages.length - 1]
   const parts = messages.flatMap(partsFromMessage)

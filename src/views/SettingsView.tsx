@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import {
+  Bell,
   CircleAlert,
   CircleCheck,
   Download,
@@ -13,14 +14,27 @@ import {
   RefreshCw,
   Server,
   Square,
+  Volume1,
   Volume2,
 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import { baseName, shortenPath } from "../lib/format"
 import { local, windowStatus, type LocalState, type UpdateInfo, type VoiceStatus } from "../lib/local"
 import { getLang, plural, setLang, t } from "../lib/i18n"
+import { shortcut } from "../lib/keys"
 import { AdminPanel } from "../components/AdminPanel"
+import { MachinePanel } from "../components/MachinePanel"
 import { useVoice } from "../lib/voice"
+import {
+  NOTIFY_KEY,
+  SOUND_KEY,
+  VOICE_ALERTS_KEY,
+  notify,
+  playChime,
+  readFlag,
+  requestNotificationPermission,
+  writeFlag,
+} from "../lib/notify"
 
 
 const WINDOW_STATUS: Record<ReturnType<typeof windowStatus>, { text: string; tone: string; dot: string }> = {
@@ -40,6 +54,9 @@ export function SettingsView({ studio }: { studio: Studio }) {
   const [checking, setChecking] = useState(false)
   const [adminOpen, setAdminOpen] = useState(false)
   const voice = useVoice()
+  const [notifyOn, setNotifyOn] = useState(() => readFlag(NOTIFY_KEY, true))
+  const [soundOn, setSoundOn] = useState(() => readFlag(SOUND_KEY, true))
+  const [voiceAlerts, setVoiceAlerts] = useState(() => readFlag(VOICE_ALERTS_KEY, false))
   const [autoHide, setAutoHide] = useState(() => {
     try {
       return window.localStorage.getItem("ocstudio.autohide") === "1"
@@ -152,7 +169,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
   const status = WINDOW_STATUS[windowStatus(windows)]
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 xl:px-8">
+    <div tabIndex={0} role="region" aria-label={t("Настройки")} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
       <div className="mb-3 flex items-center justify-end gap-2">
         <span className="eyebrow">язык / language</span>
         {(["ru", "en"] as const).map((code) => (
@@ -161,7 +178,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
             type="button"
             onClick={() => setLang(code)}
             aria-pressed={getLang() === code}
-            className={`h-7 rounded-lg border px-2.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors ${
+            className={`h-7 rounded-lg border px-2.5 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors ${
               getLang() === code
                 ? "border-accent/40 bg-accent/10 text-accent"
                 : "border-line text-faint hover:text-text"
@@ -175,9 +192,10 @@ export function SettingsView({ studio }: { studio: Studio }) {
           onClick={() => setAdminOpen(true)}
           aria-label={t("Админ-панель")}
           title={t("Админ-панель")}
-          className="grid h-7 w-7 place-items-center rounded-lg border border-line text-faint transition-colors hover:text-text"
+          className="flex h-7 items-center gap-1.5 rounded-lg border border-line px-2 text-faint transition-colors hover:text-text"
         >
           <Lock size={12} />
+          <span className="hidden font-mono text-[10.5px] uppercase tracking-[0.1em] sm:inline">{t("админ")}</span>
         </button>
       </div>
 
@@ -235,7 +253,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
               onChange={(event) => setDirectory(event.target.value)}
               spellCheck={false}
               aria-label={t("Рабочая папка")}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-black/25 px-3 font-mono text-[11.5px] text-text outline-none transition-colors focus:border-white/25"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-line-field bg-black/25 px-3 font-mono text-[11.5px] text-text outline-none transition-colors focus:border-accent/70"
             />
             <button
               type="button"
@@ -249,7 +267,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
               {saved ? t("Сохранено") : t("Сохранить")}
             </button>
           </div>
-          <div className="mt-2 flex items-center gap-1.5 font-mono text-[10px] text-faint">
+          <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-faint">
             <span className="truncate" title={directory}>
               {shortenPath(directory, 58)}
             </span>
@@ -262,8 +280,8 @@ export function SettingsView({ studio }: { studio: Studio }) {
           <div className="eyebrow">{t("горячие клавиши")}</div>
           <div className="mt-2 space-y-1.5 font-mono text-[11px] text-muted">
             <div className="flex justify-between">
-              <span className="text-faint">{t("поиск")}</span>
-              <span>Ctrl K</span>
+              <span className="text-faint">{t("палитра")}</span>
+              <span>{shortcut("K")}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-faint">{t("отправить")}</span>
@@ -272,6 +290,14 @@ export function SettingsView({ studio }: { studio: Studio }) {
             <div className="flex justify-between">
               <span className="text-faint">{t("новая строка")}</span>
               <span>Shift Enter</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("диктовка")}</span>
+              <span>Ctrl Shift M</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("озвучить")}</span>
+              <span>Ctrl Shift L</span>
             </div>
           </div>
         </section>
@@ -300,25 +326,26 @@ export function SettingsView({ studio }: { studio: Studio }) {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-          <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-muted">
+          <div className="flex items-center gap-2.5 text-[12.5px] text-muted">
             <button
               type="button"
               role="switch"
               aria-checked={voice.auto}
+              aria-label={t("Читать каждый готовый ответ вслух")}
               onClick={() => voice.setAuto(!voice.auto)}
-              className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+              className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
                 voice.auto ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
               }`}
             >
               <span
-                className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${
-                  voice.auto ? "left-[18px]" : "left-0.5"
+                className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 ${
+                  voice.auto ? "translate-x-[22px]" : "translate-x-0"
                 }`}
               />
             </button>
-            {t(" Озвучивать каждый готовый ответ ")}</label>
+            {t(" Озвучивать каждый готовый ответ ")}</div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-faint">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-faint">
             <span className="flex items-center gap-1">
               <Volume2 size={10} className={voiceStatus?.tts ? "text-ok" : "text-bad"} />
               piper {voiceStatus?.tts ? t("готов") : t("нет")}
@@ -332,6 +359,70 @@ export function SettingsView({ studio }: { studio: Studio }) {
           </div>
         </div>
       </section>
+
+      <section className="glass mt-3 rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="eyebrow">{t("уведомления")}</div>
+            <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
+              {t(" Когда сессия просит разрешение или заканчивает работу, студия показывает системное уведомление и ставит счётчик в трее и заголовке окна. Внутренняя очередь «требуют ответа» остаётся главной: уведомление лишь ведёт к ней. ")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              notify({ title: t("Проверка уведомлений"), body: t("Так студия позовёт тебя, когда понадобится ответ."), tag: `test:${Date.now()}` })
+              playChime("ask")
+            }}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-3 text-[12px] text-muted transition-colors hover:border-white/25 hover:text-text"
+          >
+            <Bell size={12} />
+            {t("Проверить")}
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-3 border-t border-line pt-3">
+          <ToggleRow
+            checked={notifyOn}
+            label={t("Системные уведомления")}
+            hint={t("Тост Windows, счётчик в трее, мигание значка на панели задач. Клик открывает нужную сессию.")}
+            onChange={async (next) => {
+              if (next) await requestNotificationPermission()
+              writeFlag(NOTIFY_KEY, next)
+              setNotifyOn(next)
+            }}
+          />
+          <ToggleRow
+            checked={soundOn}
+            label={t("Звуковой сигнал")}
+            hint={t("Короткий тихий аккорд: два тона на запрос, два пониже на готовый ответ.")}
+            onChange={(next) => {
+              writeFlag(SOUND_KEY, next)
+              setSoundOn(next)
+              if (next) playChime("done")
+            }}
+          />
+          <ToggleRow
+            checked={voiceAlerts}
+            label={t("Проговаривать голосом")}
+            hint={t("Короткая фраза о запросе разрешения или ошибке. Нужен включённый голос Piper.")}
+            onChange={(next) => {
+              writeFlag(VOICE_ALERTS_KEY, next)
+              setVoiceAlerts(next)
+              if (next) void voice.speak(t("Голосовые оповещения включены"))
+            }}
+          />
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-faint">
+          <span className="flex items-center gap-1">
+            <Volume1 size={10} />
+            {typeof window !== "undefined" && window.studio ? t("канал: Windows") : t("канал: браузер")}
+          </span>
+          <span>{t("Ctrl+K — палитра команд")}</span>
+        </div>
+      </section>
+
+      <MachinePanel />
 
       <section className="glass mt-3 rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -410,7 +501,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
                   href={update.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-1 rounded-md border border-accent/35 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-accent transition-colors hover:bg-accent/10"
+                  className="flex items-center gap-1 rounded-md border border-accent/35 px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-accent transition-colors hover:bg-accent/10"
                 >
                   <Download size={10} />
                   {t(" скачать ")}</a>
@@ -419,7 +510,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
                   type="button"
                   onClick={() => void checkUpdate()}
                   disabled={checking}
-                  className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-text disabled:opacity-50"
+                  className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-text disabled:opacity-50"
                 >
                   {checking ? t("проверяю") : t("проверить")}
                 </button>
@@ -446,7 +537,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
                     type="button"
                     onClick={() => void startService()}
                     disabled={busy !== null}
-                    className="shrink-0 rounded-md border border-current/40 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.1em] transition-opacity hover:opacity-80 disabled:opacity-50"
+                    className="shrink-0 rounded-md border border-current/40 px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] transition-opacity hover:opacity-80 disabled:opacity-50"
                   >
                     {busy === "service" ? t("запускаю") : t("запустить")}
                   </button>
@@ -465,7 +556,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
               <span className={`size-2 rounded-full ${status.dot} ${windowStatus(windows) === "open" ? "pulse-dot" : ""}`} />
               <span className={`text-[13px] ${status.tone}`}>{status.text}</span>
               {windows.length > 1 && (
-                <span className="font-mono text-[10px] text-faint">
+                <span className="font-mono text-[11px] text-faint">
                   · {windows.length} {plural(windows.length, ["окно", "окна", "окон"], ["window", "windows"])}
                 </span>
               )}
@@ -503,32 +594,33 @@ export function SettingsView({ studio }: { studio: Studio }) {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-          <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-muted">
+          <div className="flex items-center gap-2.5 text-[12.5px] text-muted">
             <button
               type="button"
               role="switch"
               aria-checked={autoHide}
+              aria-label={t("Сворачивать окно OpenCode во время работы")}
               onClick={toggleAutoHide}
-              className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+              className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
                 autoHide ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
               }`}
             >
               <span
-                className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${
-                  autoHide ? "left-[18px]" : "left-0.5"
+                className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 ${
+                  autoHide ? "translate-x-[22px]" : "translate-x-0"
                 }`}
               />
             </button>
-            {t(" Сворачивать окно OpenCode при запуске приложения ")}</label>
+            {t(" Сворачивать окно OpenCode при запуске приложения ")}</div>
 
-          <div className="flex items-center gap-1.5 font-mono text-[10px] text-faint" title={machine?.cli ?? ""}>
+          <div className="flex items-center gap-1.5 font-mono text-[11px] text-faint" title={machine?.cli ?? ""}>
             <Monitor size={11} />
             <span className="max-w-[380px] truncate">{machine?.cli ? shortenPath(machine.cli, 54) : t("CLI не найден")}</span>
           </div>
         </div>
       </section>
 
-      <p className="mt-3 px-1 font-mono text-[10px] leading-relaxed text-faint">
+      <p className="mt-3 px-1 font-mono text-[11px] leading-relaxed text-faint">
         {t(" Локальный клиент к сервису OpenCode · интерфейс повторяет структуру дашборда из референса, но без заглушек: всё, что на экране, приходит из живого API. ")}</p>
 
       <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
@@ -546,7 +638,7 @@ function DiagRow({ label, value, ok, action }: { label: string; value: string; o
         <CircleAlert size={13} className="shrink-0 text-warn" />
       )}
       <div className="min-w-0 flex-1">
-        <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-faint">{label}</div>
+        <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{label}</div>
         <div className="mt-0.5 truncate text-[11.5px] text-text/85" title={value}>
           {value}
         </div>
@@ -556,3 +648,40 @@ function DiagRow({ label, value, ok, action }: { label: string; value: string; o
   )
 }
 
+
+function ToggleRow({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean
+  onChange: (value: boolean) => void
+  label: string
+  hint?: string
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <div className="text-[12.5px] text-text/85">{label}</div>
+        {hint && <div className="mt-0.5 text-[11px] leading-relaxed text-faint">{hint}</div>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+          checked ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
+        }`}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 ${
+            checked ? "translate-x-[22px]" : "translate-x-0"
+          }`}
+        />
+      </button>
+    </div>
+  )
+}

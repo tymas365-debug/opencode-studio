@@ -93,6 +93,8 @@ export interface PermissionRequest {
   metadata?: Record<string, unknown>
   message?: string
   source?: { type?: string }
+  /** When the request reached the UI: the queue shows how long it has waited. */
+  askAt?: number
 }
 
 export interface LiveTool {
@@ -116,6 +118,10 @@ export interface SessionActivity {
   toolStarted?: number
   finished?: number
   updated: number
+  /** The last thing the session did, kept after the turn ends so the list can
+   *  answer "what was this chat about" without calling a model. */
+  lastTool?: string
+  lastSummary?: string
 }
 
 export interface LiveMessage {
@@ -131,6 +137,43 @@ export interface LiveMessage {
 }
 
 export type SessionStatus = "idle" | "busy" | "retry" | "unknown"
+
+/**
+ * A finish line for one session: the studio keeps prompting the agent after
+ * each idle turn until the goal is declared done, a cap is reached, a
+ * permission asks for a human, or the loop stops making progress.
+ */
+export interface SessionGoal {
+  text: string
+  maxTurns: number
+  /** Token budget from the moment the goal started; 0 = no cap. */
+  maxTokens: number
+  turns: number
+  tokensAtStart: number
+  startedAt: number
+  status: "active" | "paused" | "done" | "stopped"
+  reason?: "permission" | "budget" | "turns" | "reload" | "no-progress" | "failed" | "send-failed" | "user"
+  /** Dedupe: the same finished turn must not start two continuations. */
+  lastFinished?: number
+  /** Last turn ran no tools at all — two of those in a row end the loop. */
+  idleTurns?: number
+}
+
+/** The same prompt sent to several models at once; each item is a real session. */
+export interface RunItem {
+  sessionID: string
+  label: string
+  model: ModelRef
+}
+
+export interface RunGroup {
+  id: string
+  prompt: string
+  startedAt: number
+  items: RunItem[]
+  /** The session the user decided to keep after comparing the run. */
+  kept?: string
+}
 
 export interface EventEnvelope {
   id: string
