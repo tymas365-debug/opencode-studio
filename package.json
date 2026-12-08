@@ -15,7 +15,8 @@
     "app": "electron .",
     "dist": "npm run build && electron-builder --win nsis",
     "distPortable": "npm run build && electron-builder --win portable",
-    "release": "npm run dist && node scripts/release.mjs"
+    "release": "npm run dist && node scripts/release.mjs",
+    "publish:github": "node scripts/publish.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -371,15 +371,19 @@ npm run test:e2e  # только тесты, если dist уже собран
 GitHub Releases отдаёт файлы по стабильному адресу `releases/latest/download/<имя>`, так что бесплатный публичный репозиторий полностью закрывает раздачу — и установщика, и манифеста.
 
 ```bash
-# один раз: репозиторий и первый релиз
-git init && git add -A && git commit -m "OpenCode Studio 1.0.0"
-gh repo create opencode-studio --public --source . --push
-gh release create v1.0.1 "release/OpenCode Studio Setup 1.0.1.exe" "release/update.json" \
-  --title "OpenCode Studio 1.0.1" --notes-file RELEASE-NOTES.md
+gh auth login          # единственный ручной шаг
+npm run publish:github # репозиторий, пуш, update.json, релиз с двумя ассетами
+```
 
-# манифест должен указывать на этот же релиз
+Скрипт `scripts/publish.mjs` идемпотентен: он проверяет, существует ли репозиторий и релиз, досоздаёт недостающее и печатает готовый адрес фида. Если нужен другой репозиторий или приватность: `npm run publish:github -- --repo=other-name`.
+
+Что он делает по шагам (если хочешь вручную):
+
+```bash
+gh repo create opencode-studio --public --source . --push
 node scripts/release.mjs --base=https://github.com/USER/opencode-studio/releases/latest/download
-gh release upload v1.0.1 release/update.json --clobber
+gh release create v1.4.1 "release/OpenCode Studio Setup 1.4.1.exe" release/update.json \
+  --title "OpenCode Studio 1.4.1" --notes-file RELEASE-NOTES.md
 ```
 
 Адрес фида для админ-панели: `https://github.com/USER/opencode-studio/releases/latest/download/update.json`.
