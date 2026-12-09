@@ -39,6 +39,7 @@ npmRebuild: false
 
 win:
   icon: app.ico
+  executableName: OpenCode Studio
   target:
     - target: nsis
       arch:
