@@ -1,10 +1,13 @@
 import { memo, useMemo, useState } from "react"
-import { Check, Copy, Sparkles, Square, TriangleAlert, Volume2 } from "lucide-react"
+import { Check, Copy, Cpu, FileText, Quote, Sparkles, Square, TriangleAlert, UserRound, Volume2 } from "lucide-react"
 import { clock, money, speechText } from "../lib/format"
 import { useVoice } from "../lib/voice"
-import type { AssistantPart, LiveMessage, MessageInfo } from "../lib/types"
+import type { AssistantPart, FormAnswersCard, LiveMessage, MessageInfo, ModelInfo } from "../lib/types"
+import { modelLabel } from "../lib/modelLabel"
 import { ActivityMenu, ThoughtChip, ToolDetail, type RenderTool } from "./Activity"
+import { ImageLightbox } from "./ImageLightbox"
 import { Markdown } from "./Markdown"
+import { queueCompose } from "../lib/composeQueue"
 import { t, useLang } from "../lib/i18n"
 
 
@@ -105,6 +108,30 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+/** Drops the message into the composer as a Markdown quote, ready to answer. */
+function QuoteButton({ text }: { text: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const body = text
+          .trim()
+          .split("\n")
+          .slice(0, 24)
+          .map((line) => `> ${line}`)
+          .join("\n")
+        queueCompose(`${body}\n\n`)
+        window.requestAnimationFrame(() => document.getElementById("composer-input")?.focus())
+      }}
+      aria-label={t("Цитировать")}
+      title={t("Цитировать")}
+      className="grid size-7 place-items-center rounded-md border border-line bg-white/[0.03] text-faint opacity-0 transition-[color,background-color,border-color,opacity] duration-200 hover:text-text group-hover/msg:opacity-100 focus-visible:opacity-100"
+    >
+      <Quote size={12} />
+    </button>
+  )
+}
+
 function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }) {
   const [detail, setDetail] = useState<RenderTool | null>(null)
 
@@ -171,6 +198,7 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
 function AssistantFrame({
   parts,
   model,
+  modelID,
   agent,
   time,
   cost,
@@ -179,6 +207,7 @@ function AssistantFrame({
 }: {
   parts: Part[]
   model?: string
+  modelID?: string
   agent?: string
   time?: number
   cost?: number
@@ -198,7 +227,11 @@ function AssistantFrame({
       <div className="min-w-0 flex-1">
         <div className="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="text-[12.5px] font-medium text-text">OpenCode</span>
-          {model && <span className="font-mono text-[11px] tracking-[0.04em] text-faint">{model}</span>}
+          {model && (
+            <span title={modelID} className="truncate font-mono text-[11px] tracking-[0.04em] text-faint">
+              {model}
+            </span>
+          )}
           {agent && agent !== "build" && (
             <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-px font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted">
               {agent}
@@ -212,6 +245,7 @@ function AssistantFrame({
             {streaming && (
               <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-accent/80">{t("печатает")}</span>
             )}
+            {plain && <QuoteButton text={plain} />}
             {plain && <SpeakButton text={plain} />}
             {plain && <CopyButton text={plain} />}
           </span>
@@ -236,16 +270,101 @@ function AssistantFrame({
   )
 }
 
-function MessageItemInner({ message }: { message: MessageInfo }) {
+function MessageItemInner({ message, models }: { message: MessageInfo; models?: ModelInfo[] }) {
   useLang()
+  const [preview, setPreview] = useState<number | null>(null)
+  const modelName = modelLabel(models ?? [], message.model) || message.model?.id
   if (message.type === "user") {
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-gradient-to-br from-accent/[0.19] to-accent-soft/[0.09] px-4 py-2.5 shadow-[0_10px_30px_-22px_rgba(255,61,110,0.9)]">
-          <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-text">{message.text}</p>
-          <div className="mt-1 text-right font-mono text-[10.5px] text-faint">{clock(message.time?.created)}</div>
+    const card = message.metadata?.formAnswers as FormAnswersCard | undefined
+    if (card && Array.isArray(card.items)) {
+      return (
+        <div className="rounded-xl border border-line bg-white/[0.03] px-4 py-3">
+          <details open>
+            <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] text-muted">
+              <span className="font-medium">{t("Вопросы")}</span>
+              <span className="text-faint">{t("· Получено ответов: {n}", { n: card.items.length })}</span>
+              {card.source && (
+                <span className="ml-auto rounded-md border border-line bg-white/[0.04] px-1.5 py-px font-mono text-[10px] uppercase tracking-[0.1em] text-faint">
+                  {card.source === "studio" ? t("из Studio") : t("из OpenCode")}
+                </span>
+              )}
+            </summary>
+            <div className="mt-2.5 space-y-2.5">
+              {card.items.map((item, index) => (
+                <div key={`${item.question}-${index}`}>
+                  <p className="text-[12.5px] leading-relaxed text-muted">{item.question}</p>
+                  <p className="mt-0.5 text-[12.5px] font-medium leading-relaxed text-text">{item.answer}</p>
+                </div>
+              ))}
+            </div>
+          </details>
         </div>
-      </div>
+      )
+    }
+    const files = Array.isArray(message.files) ? message.files : []
+    const source = (file: NonNullable<MessageInfo["files"]>[number]): string => {
+      if (file.uri) return file.uri
+      if (file.url) return file.url
+      if (file.data) return `data:${file.mime ?? "application/octet-stream"};base64,${file.data}`
+      return ""
+    }
+    const images = files.filter((file) => file.mime?.startsWith("image/") || source(file).startsWith("data:image/"))
+    const visual = images
+      .map((file) => ({ file, src: source(file) }))
+      .filter((item) => item.src)
+    const others = files.filter((file) => !images.includes(file))
+    const text = message.text?.trim() ?? ""
+    return (
+      <>
+        <div className="group/msg flex items-end justify-end gap-1.5">
+          <span className="flex items-center gap-1 pb-1 opacity-0 transition-opacity duration-200 group-hover/msg:opacity-100">
+            {text && <QuoteButton text={text} />}
+          </span>
+          <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-gradient-to-br from-accent/[0.19] to-accent-soft/[0.09] px-4 py-2.5 shadow-[0_10px_30px_-22px_rgba(255,61,110,0.9)]">
+            {visual.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {visual.map(({ file, src }, index) => (
+                  <button
+                    key={`${src.slice(0, 40)}-${index}`}
+                    type="button"
+                    onClick={() => setPreview(index)}
+                    aria-label={t("Открыть изображение")}
+                    title={t("Открыть изображение")}
+                    className="group/img cursor-zoom-in overflow-hidden rounded-lg border border-white/10 transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent/60"
+                  >
+                    <img
+                      src={src}
+                      alt={file.name ?? t("Картинка")}
+                      className="max-h-64 max-w-full object-contain"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+            {others.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {others.map((file, index) => (
+                  <span
+                    key={`${file.name ?? index}`}
+                    className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-line bg-black/20 px-2 py-1 font-mono text-[10.5px] text-muted"
+                  >
+                    <FileText size={10} className="shrink-0" />
+                    <span className="truncate">{file.name ?? t("Файл")}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {text && <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-text">{text}</p>}
+            <div className="mt-1 text-right font-mono text-[10.5px] text-faint">{clock(message.time?.created)}</div>
+          </div>
+        </div>
+        <ImageLightbox
+          images={visual.map(({ file, src }) => ({ src, name: file.name }))}
+          index={preview}
+          onChange={setPreview}
+          onClose={() => setPreview(null)}
+        />
+      </>
     )
   }
 
@@ -253,12 +372,40 @@ function MessageItemInner({ message }: { message: MessageInfo }) {
     return (
       <AssistantFrame
         parts={partsFromMessage(message)}
-        model={message.model?.id}
+        model={modelName}
+        modelID={message.model?.id}
         agent={message.agent}
         time={message.time?.created}
         cost={message.cost}
         error={message.error?.message}
       />
+    )
+  }
+
+  if (message.type === "model-switched" || message.type === "model-selected") {
+    const name = modelLabel(models ?? [], message.model) || message.model?.id || "?"
+    return (
+      <div className="flex items-center gap-2 py-0.5">
+        <span className="hairline flex-1" />
+        <span className="flex items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-2.5 py-1 font-mono text-[10.5px] text-faint">
+          <Cpu size={11} className="shrink-0 text-accent/70" />
+          {t("Выбрана модель {model}", { model: name })}
+        </span>
+        <span className="hairline flex-1" />
+      </div>
+    )
+  }
+
+  if (message.type === "agent-switched" || message.type === "agent-selected") {
+    return (
+      <div className="flex items-center gap-2 py-0.5">
+        <span className="hairline flex-1" />
+        <span className="flex items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-2.5 py-1 font-mono text-[10.5px] text-faint">
+          <UserRound size={11} className="shrink-0 text-accent/70" />
+          {t("Выбран агент {agent}", { agent: message.agent ?? "?" })}
+        </span>
+        <span className="hairline flex-1" />
+      </div>
     )
   }
 

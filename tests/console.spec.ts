@@ -6,7 +6,8 @@ test.describe("console", () => {
     await primeStorage(page)
     await page.goto("/")
 
-    await page.getByRole("button", { name: "Console", exact: true }).click()
+    await page.getByRole("button", { name: "More" }).click()
+    await page.getByRole("menuitem", { name: "console" }).click()
     await expect(page.getByRole("group", { name: "Console output" })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole("button", { name: "Close the console" })).toBeVisible()
   })

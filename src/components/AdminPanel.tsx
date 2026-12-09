@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Download, Lock, RefreshCw, ShieldCheck } from "lucide-react"
+import { Download, GitPullRequest, Lock, RefreshCw, ShieldCheck } from "lucide-react"
 import { local, type UpdateInfo } from "../lib/local"
 import { t } from "../lib/i18n"
 import { Overlay } from "./Overlay"
@@ -12,10 +12,12 @@ const LOCK_MS = 10 * 60 * 1000
 interface AdminPanelProps {
   open: boolean
   onClose: () => void
+  /** GitHub lives in the admin area instead of the main rail. */
+  onOpenGithub?: () => void
 }
 
 /** Hidden settings area: unlock with the admin PIN, manage the update feed. */
-export function AdminPanel({ open, onClose }: AdminPanelProps) {
+export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
   const [pin, setPin] = useState("")
   const [attempts, setAttempts] = useState(() => Number(window.localStorage.getItem(ATTEMPTS_KEY) || 0))
   const [lockedUntil, setLockedUntil] = useState(() => Number(window.localStorage.getItem(LOCK_KEY) || 0))
@@ -144,7 +146,7 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
             autoComplete="off"
             value={pin}
             disabled={locked}
-            onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 8))}
+            onChange={(event) => setPin(event.target.value.slice(0, 64))}
             onKeyDown={(event) => {
               if (event.key === "Enter") void unlock()
             }}
@@ -182,6 +184,20 @@ export function AdminPanel({ open, onClose }: AdminPanelProps) {
             <ShieldCheck size={12} />
             {t("Доступ открыт")}
           </div>
+
+          {onOpenGithub && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenGithub()
+                onClose()
+              }}
+              className="mt-3 flex h-8 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:text-text"
+            >
+              <GitPullRequest size={12} />
+              {t("Открыть GitHub")}
+            </button>
+          )}
 
           <div className="mt-4 eyebrow">{t("Фид обновлений")}</div>
           <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">

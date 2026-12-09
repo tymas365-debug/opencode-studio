@@ -3,6 +3,8 @@ import type {
   Attachment,
   CommandInfo,
   FileDiff,
+  FormAnswer,
+  FormInfo,
   ModelInfo,
   ModelRef,
   SessionInfo,
@@ -64,7 +66,16 @@ export interface LocationResponse {
 export const api = {
   info: () => request<ServerInfo>("/api/info"),
   location: () => request<LocationResponse>("/api/location"),
-  sessions: () => request<{ data: SessionInfo[] }>("/api/session"),
+  sessions: (options?: { limit?: number; order?: "asc" | "desc"; cursor?: string }) => {
+    const params = new URLSearchParams()
+    if (options?.limit) params.set("limit", String(options.limit))
+    if (options?.order) params.set("order", options.order)
+    if (options?.cursor) params.set("cursor", options.cursor)
+    const query = params.toString()
+    return request<{ data: SessionInfo[]; cursor?: { previous?: string | null; next?: string | null } }>(
+      `/api/session${query ? `?${query}` : ""}`,
+    )
+  },
   createSession: (directory?: string) =>
     request<{ data: SessionInfo }>("/api/session", {
       method: "POST",
@@ -157,6 +168,19 @@ export const api = {
       body: JSON.stringify(message?.trim() ? { decision, message: message.trim() } : { decision }),
     }),
   pendingPermissions: () => request<PermissionRequestList>("/api/permission/request"),
+  forms: () => request<{ data: FormInfo[] }>("/api/form"),
+  replyForm: (sessionID: string, formID: string, answer: FormAnswer) =>
+    request<unknown>(`/api/session/${sessionID}/form/${formID}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ answer }),
+    }),
+  cancelForm: (sessionID: string, formID: string) =>
+    request<unknown>(`/api/session/${sessionID}/form/${formID}`, { method: "DELETE" }),
+  synthetic: (sessionID: string, text: string, metadata?: Record<string, unknown>) =>
+    request<unknown>(`/api/session/${sessionID}/synthetic`, {
+      method: "POST",
+      body: JSON.stringify(metadata ? { text, metadata } : { text }),
+    }),
 }
 
 export type PermissionRequestList = { data?: unknown[] } | unknown[]

@@ -205,7 +205,12 @@ export function OverviewView({ studio, onOpen }: { studio: Studio; onOpen: (id: 
       >
         <div className="flex items-center justify-between">
           <div className="eyebrow">{t("выход по сессиям")}</div>
-          <Cpu size={13} className="text-faint" />
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[10.5px] text-faint">
+              {t("макс")} {compact(busiest[0]?.tokens?.output ?? 0)}
+            </span>
+            <Cpu size={13} className="text-faint" />
+          </div>
         </div>
         <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
           {busiest.slice(0, 6).map((session) => {
@@ -218,9 +223,13 @@ export function OverviewView({ studio, onOpen }: { studio: Studio; onOpen: (id: 
                   <span className="shrink-0 font-mono text-[11px] text-faint">{compact(value)}</span>
                 </div>
                 <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
+                  {/* A zero day draws nothing: a 3% stub read as real output. */}
                   <motion.div
                     className="h-full rounded-full bg-gradient-to-r from-accent/90 to-accent-soft/70"
-                    style={{ width: `${Math.max(3, (value / Math.max(1, max)) * 100)}%`, transformOrigin: "left" }}
+                    style={{
+                      width: value > 0 ? `${Math.max(3, (value / Math.max(1, max)) * 100)}%` : "0%",
+                      transformOrigin: "left",
+                    }}
                     initial={{ scaleX: 0 }}
                     animate={{ scaleX: 1 }}
                     transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}

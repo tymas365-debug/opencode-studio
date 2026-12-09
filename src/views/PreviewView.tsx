@@ -275,11 +275,11 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
                 <div className="truncate font-mono text-[10.5px] text-accent" title={picked.selector}>
                   {picked.selector}
                 </div>
-                <div className="mt-1 font-mono text-[10px] text-faint">
+                <div className="mt-1 font-mono text-[10.5px] text-faint">
                   {picked.width}×{picked.height}
                 </div>
                 {picked.text && <p className="mt-1.5 line-clamp-3 text-[11px] text-text/75">{picked.text}</p>}
-                <pre className="mt-1.5 max-h-24 overflow-auto rounded-md bg-black/40 p-1.5 font-mono text-[9.5px] leading-relaxed text-muted">
+                <pre className="mt-1.5 max-h-24 overflow-auto rounded-md bg-black/40 p-1.5 font-mono text-[10.5px] leading-relaxed text-muted">
                   {picked.style}
                 </pre>
                 <div className="mt-2 flex gap-1.5">
@@ -304,7 +304,7 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
 
             <div>
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
+                <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">
                   {t("ошибки консоли")} · {errorLogs.length}
                 </span>
                 {errorLogs.length > 0 && (
@@ -320,7 +320,7 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
                         ].join("\n"),
                       )
                     }
-                    className="rounded-md border border-line px-1.5 py-0.5 text-[9.5px] text-muted hover:text-text"
+                    className="rounded-md border border-line px-1.5 py-0.5 text-[10.5px] text-muted hover:text-text"
                   >
                     {t("агенту")}
                   </button>
@@ -330,13 +330,13 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
                 {logs.slice(-8).reverse().map((line, index) => (
                   <div
                     key={index}
-                    className={`truncate font-mono text-[9.5px] ${line.level >= 2 ? "text-bad/80" : "text-faint"}`}
+                    className={`truncate font-mono text-[10.5px] ${line.level >= 2 ? "text-bad/80" : "text-faint"}`}
                     title={line.message}
                   >
                     {line.message}
                   </div>
                 ))}
-                {logs.length === 0 && <p className="font-mono text-[9.5px] text-faint/60">{t("пока пусто")}</p>}
+                {logs.length === 0 && <p className="font-mono text-[10.5px] text-faint/60">{t("пока пусто")}</p>}
               </div>
             </div>
           </div>

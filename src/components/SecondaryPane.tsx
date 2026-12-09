@@ -6,6 +6,7 @@ import type { MessageInfo, ModelRef, SessionInfo } from "../lib/types"
 import { Composer } from "./Composer"
 import { LiveMessageView, MessageGroup, MessageItem } from "./MessageItem"
 import { relativeTime } from "../lib/format"
+import { setActivePane } from "../lib/activePane"
 import { t } from "../lib/i18n"
 
 
@@ -24,6 +25,9 @@ export function SecondaryPane({
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [error, setError] = useState<string | null>(null)
+
+  // Closing the split hands the keyboard shortcuts back to the main composer.
+  useEffect(() => () => setActivePane("main"), [])
 
   const models = useMemo(
     () => new Map(studio.models.map((model) => [`${model.providerID}:${model.id}`, model.name || model.modelID])),
@@ -170,6 +174,7 @@ export function SecondaryPane({
         skills={studio.skills}
         directory={studio.directory}
         draftKey={session.id}
+        pane="secondary"
         onSend={(text, attachments) => {
           setError(null)
           void pane.send(text, attachments).catch((cause) => {

@@ -92,7 +92,8 @@ test.describe("attention and insight", () => {
 
     await primeStorage(page, { "ocstudio.lang": "en" })
     await page.goto("/")
-    await page.getByRole("button", { name: "Multi-run" }).click()
+    await page.getByRole("button", { name: "More" }).click()
+    await page.getByRole("menuitem", { name: "Multi-run" }).click()
     const dialog = page.getByRole("dialog", { name: "Multi-run" })
     await expect(dialog).toBeVisible()
 
@@ -157,9 +158,15 @@ test.describe("attention and insight", () => {
   test("the GitHub view is reachable and explains the auth state", async ({ page }) => {
     await primeStorage(page, { "ocstudio.lang": "en" })
     await page.goto("/")
-    await page.locator('nav button[aria-label="GitHub"]').click()
+    // GitHub moved out of the rail: it lives behind the admin gate now.
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.locator('button[aria-label="Admin panel"]').click()
+    await page.getByLabel("PIN").first().fill("test-4242")
+    await page.getByRole("button", { name: "Unlock" }).click()
+    await page.getByRole("button", { name: "Open GitHub" }).click()
     await expect(page.getByRole("heading", { name: "GitHub" })).toBeVisible()
-    await expect(page.getByText(/gh is (not installed|installed but not signed in)/i)).toBeVisible()
+    // The folder picker is always there; the status line depends on this machine.
+    await expect(page.getByRole("textbox", { name: "Repository folder" })).toBeVisible()
   })
 
   test("a session goal starts, persists, pauses and clears", async ({ page }) => {
@@ -168,9 +175,10 @@ test.describe("attention and insight", () => {
     await page.route("**/oc/api/session/*/prompt", (route) => route.fulfill({ json: {} }))
     await primeStorage(page, { "ocstudio.lang": "en" })
     await page.goto("/")
-    await expect(page.getByRole("button", { name: "Session goal" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "More" })).toBeVisible()
 
-    await page.getByRole("button", { name: "Session goal" }).click()
+    await page.getByRole("button", { name: "More" }).click()
+    await page.getByRole("menuitem", { name: "Session goal" }).click()
     const dialog = page.getByRole("dialog", { name: "Session goal" })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole("button", { name: "Start goal" })).toBeDisabled()

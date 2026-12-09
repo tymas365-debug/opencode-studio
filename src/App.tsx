@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { TriangleAlert, X } from "lucide-react"
+import { Archive, ShieldQuestion, TriangleAlert, X, Sparkles } from "lucide-react"
 import { Aurora } from "./components/Aurora"
 import { Header } from "./components/Header"
 import { Rail, type ViewID } from "./components/Rail"
@@ -159,6 +159,8 @@ export default function App() {
   }, [studio.activeID, studio.sessions, studio.selectSession])
 
   const errorTimer = useAutoDismiss(Boolean(studio.actionError), studio.dismissError, 7000)
+  const switchTimer = useAutoDismiss(Boolean(studio.modelSwitch), studio.dismissModelSwitch, 12_000)
+  const archiveTimer = useAutoDismiss(Boolean(studio.archiveUndo), studio.dismissArchive, 12_000)
   const voiceTimer = useAutoDismiss(Boolean(voiceError), clearVoiceError, 8000)
 
   // Optional: get the desktop window out of the way as soon as this app opens.
@@ -257,7 +259,24 @@ export default function App() {
           </div>
         )}
 
-'        {studio.runs.length > 0 && (
+        {/* A permission asked outside the chat is the one thing the rail badge cannot explain. */}
+        {view !== "chats" && studio.permissions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => openSession(studio.permissions[0].sessionID)}
+            className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.08] px-3.5 py-2.5 text-left text-[12px] text-warn transition-colors hover:bg-warn/[0.14] xl:mx-8"
+          >
+            <ShieldQuestion size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              {t("Агент ждёт разрешения: {n}", { n: studio.permissions.length })}
+            </span>
+            <span className="shrink-0 rounded-md border border-warn/40 px-2 py-0.5 text-[11px]">
+              {t("Перейти")}
+            </span>
+          </button>
+        )}
+
+        {studio.runs.length > 0 && (
           <div className="mx-6 mb-3 xl:mx-8">
             <MultiRunBar
               runs={studio.runs}
@@ -272,7 +291,7 @@ export default function App() {
           </div>
         )}
 
-        <AnimatePresence mode="popLayout" initial={false}>'
+        <AnimatePresence mode="popLayout" initial={false}>
           <motion.main
             id="view"
             tabIndex={-1}
@@ -297,11 +316,7 @@ export default function App() {
               <ModelsView
                 studio={studio}
                 query={query}
-                onUse={async (model) => {
-                  if (!studio.activeID) await studio.createSession()
-                  await studio.switchModel(model)
-                  setView("chats")
-                }}
+                onUse={(model) => void studio.switchModel(model)}
               />
             )}
             {view === "skills" && <SkillsView studio={studio} query={query} onAttach={attachSkill} />}
@@ -324,7 +339,7 @@ export default function App() {
               />
             )}
             {view === "themes" && <ThemesView />}
-            {view === "settings" && <SettingsView studio={studio} />}
+            {view === "settings" && <SettingsView studio={studio} onOpenGithub={() => setView("github")} />}
           </motion.main>
         </AnimatePresence>
       </div>
@@ -342,6 +357,69 @@ export default function App() {
             onClick={studio.dismissError}
             aria-label={t("Закрыть уведомление")}
             className="grid size-6 shrink-0 place-items-center rounded text-bad/70 transition-colors hover:text-bad"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      {studio.modelSwitch && (
+        <div
+          role="status"
+          aria-live="polite"
+          {...switchTimer}
+          className="pointer-events-auto fixed bottom-5 left-[88px] right-4 z-50 flex max-w-[420px] items-center gap-2.5 rounded-xl border border-accent/35 bg-[#12101a]/95 px-3.5 py-2.5 text-[12.5px] text-text/90 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:right-auto"
+        >
+          <Sparkles size={14} className="shrink-0 text-accent" />
+          <span className="min-w-0 flex-1">
+            {t("Активная сессия теперь на {model}", { model: studio.modelSwitch.toName })}
+          </span>
+          {studio.modelSwitch.from && (
+            <button
+              type="button"
+              onClick={() => void studio.undoModelSwitch()}
+              title={t("Вернуть {model}", { model: studio.modelSwitch.fromName })}
+              className="shrink-0 rounded-lg border border-accent/45 px-2.5 py-1 text-[11.5px] text-accent transition-colors hover:bg-accent/10"
+            >
+              {t("Вернуть прежнюю")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={studio.dismissModelSwitch}
+            aria-label={t("Закрыть уведомление")}
+            className="grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:text-text"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      {studio.archiveUndo && (
+        <div
+          role="status"
+          aria-live="polite"
+          {...archiveTimer}
+          className={`pointer-events-auto fixed left-[88px] right-4 z-50 flex max-w-[420px] items-center gap-2.5 rounded-xl border border-line bg-[#12101a]/95 px-3.5 py-2.5 text-[12.5px] text-text/90 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:right-auto ${
+            studio.modelSwitch ? "bottom-[72px]" : "bottom-5"
+          }`}
+        >
+          <Archive size={14} className="shrink-0 text-muted" />
+          <span className="min-w-0 flex-1 truncate">
+            {studio.archiveUndo.title
+              ? t("Сессия «{title}» в архиве", { title: studio.archiveUndo.title })
+              : t("Сессия в архиве")}
+          </span>
+          <button
+            type="button"
+            onClick={() => void studio.undoArchive()}
+            className="shrink-0 rounded-lg border border-line px-2.5 py-1 text-[11.5px] text-text transition-colors hover:border-white/25"
+          >
+            {t("Вернуть")}
+          </button>
+          <button
+            type="button"
+            onClick={studio.dismissArchive}
+            aria-label={t("Закрыть уведомление")}
+            className="grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:text-text"
           >
             <X size={13} />
           </button>

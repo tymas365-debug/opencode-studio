@@ -117,14 +117,6 @@ export function baseName(directory: string | undefined): string {
   return parts[parts.length - 1] || directory
 }
 
-export function modelLabel(id: string | undefined): string {
-  if (!id) return "—"
-  return id
-    .replace(/^.*\//, "")
-    .replace(/-/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase())
-}
-
 /**
  * Markdown → plain text for the speech engine.
  * Code blocks, tables and links sound like noise when read out loud, so they are dropped;

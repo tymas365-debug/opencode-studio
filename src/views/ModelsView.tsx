@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, Cpu, Sparkles } from "lucide-react"
+import { ArrowDown, ArrowUp, Check, Cpu, Sparkles } from "lucide-react"
 import type { ModelInfo } from "../lib/types"
 import type { Studio } from "../hooks/useStudio"
 import { compact } from "../lib/format"
@@ -27,8 +27,22 @@ export function ModelsView({
 }) {
   const needle = query.trim().toLowerCase()
   const [sort, setSort] = useState<SortKey>("name")
+  const [desc, setDesc] = useState(false)
   const [onlyTools, setOnlyTools] = useState(false)
   const [onlyFree, setOnlyFree] = useState(false)
+  const [warned, setWarned] = useState<string | null>(null)
+
+  const keyOf = (model: ModelInfo) => `${model.providerID}:${model.id}`
+
+  const use = async (model: ModelInfo) => {
+    // A model without tool calling silently turns the agent into a chat bot.
+    if (!model.capabilities?.tools && warned !== keyOf(model)) {
+      setWarned(keyOf(model))
+      return
+    }
+    setWarned(null)
+    await onUse({ id: model.id, providerID: model.providerID })
+  }
 
   const filtered = studio.models.filter((model) => {
     if (needle && !`${model.name} ${model.modelID} ${model.providerID}`.toLowerCase().includes(needle)) return false
@@ -38,10 +52,22 @@ export function ModelsView({
   })
 
   const models = [...filtered].sort((a, b) => {
-    if (sort === "context") return (b.limit?.context ?? 0) - (a.limit?.context ?? 0)
-    if (sort === "price") return priceOf(a) - priceOf(b)
-    return (a.name || a.modelID).localeCompare(b.name || b.modelID)
+    let delta = 0
+    if (sort === "context") delta = (a.limit?.context ?? 0) - (b.limit?.context ?? 0)
+    else if (sort === "price") delta = priceOf(a) - priceOf(b)
+    else delta = (a.name || a.modelID).localeCompare(b.name || b.modelID)
+    return desc ? -delta : delta
   })
+
+  // Clicking the active key flips the direction instead of doing nothing.
+  const pickSort = (key: SortKey) => {
+    if (key === sort) setDesc((value) => !value)
+    else {
+      setSort(key)
+      // Biggest context first reads better; names and prices start small-to-large.
+      setDesc(key === "context")
+    }
+  }
 
   const filters = [
     { id: "tools", label: t("только с tools"), active: onlyTools, toggle: () => setOnlyTools((value) => !value) },
@@ -71,12 +97,17 @@ export function ModelsView({
               key={option.id}
               type="button"
               aria-pressed={sort === option.id}
-              onClick={() => setSort(option.id)}
-              className={`h-7 px-2.5 text-[11px] transition-colors ${
+              onClick={() => pickSort(option.id)}
+              className={`flex h-7 items-center gap-1 px-2.5 text-[11px] transition-colors ${
                 sort === option.id ? "bg-white/10 text-text" : "text-muted hover:text-text"
               }`}
             >
               {option.label}
+              {sort === option.id &&
+                (desc ? <ArrowDown size={10} aria-hidden="true" /> : <ArrowUp size={10} aria-hidden="true" />)}
+              {sort === option.id && (
+                <span className="sr-only">{desc ? t("по убыванию") : t("по возрастанию")}</span>
+              )}
             </button>
           ))}
         </div>
@@ -100,6 +131,34 @@ export function ModelsView({
           {models.length}/{studio.models.length}
         </span>
       </div>
+
+      {warned && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-warn/35 bg-warn/[0.08] px-3 py-2 text-[11.5px] text-warn">
+          <span>
+            {t("У модели {model} нет tools — агент не сможет вызывать инструменты.", {
+              model: studio.models.find((entry) => keyOf(entry) === warned)?.name ?? warned,
+            })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const model = studio.models.find((entry) => keyOf(entry) === warned)
+              if (model) void use(model)
+            }}
+            className="ml-auto h-7 rounded-lg border border-warn/45 px-2.5 text-[11px] text-warn transition-colors hover:bg-warn/10"
+          >
+            {t("Всё равно использовать")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setWarned(null)}
+            className="h-7 rounded-lg border border-line px-2.5 text-[11px] text-muted transition-colors hover:text-text"
+          >
+            {t("Отмена")}
+          </button>
+        </div>
+      )}
+
       {!studio.synced && (
         <div aria-hidden="true" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -134,7 +193,9 @@ export function ModelsView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="truncate text-[13.5px] font-medium text-text">{model.name || model.modelID}</h2>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-faint">{model.modelID}</p>
+                      {model.name && model.name !== model.modelID && (
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-faint">{model.modelID}</p>
+                      )}
                     </div>
                     <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-white/[0.04] text-muted">
                       <Cpu size={13} />
@@ -149,7 +210,7 @@ export function ModelsView({
                     )}
                     {model.limit?.context ? (
                       <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted">
-                        {compact(model.limit.context)} ctx
+                        {compact(model.limit.context)} {t("контекст")}
                       </span>
                     ) : null}
                     {(model.cost?.[0]?.input ?? 0) === 0 && (model.cost?.[0]?.output ?? 0) === 0 ? (
@@ -159,27 +220,43 @@ export function ModelsView({
                     ) : null}
                     {model.limit?.output ? (
                       <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted">
-                        {compact(model.limit.output)} out
+                        {compact(model.limit.output)} {t("вывод")}
                       </span>
                     ) : null}
                   </div>
 
-                  <div className="mt-3 flex items-end justify-between border-t border-line pt-3">
-                    <div className="font-mono text-[11px] leading-relaxed text-faint">
-                      <div>in {model.cost?.[0]?.input ?? 0} $/M</div>
-                      <div>out {model.cost?.[0]?.output ?? 0} $/M</div>
-                    </div>
+                  <div
+                    className={`mt-3 flex items-end border-t border-line pt-3 ${
+                      isFree(model) ? "justify-end" : "justify-between"
+                    }`}
+                  >
+                    {!isFree(model) && (
+                      <div className="font-mono text-[11px] leading-relaxed text-faint">
+                        <div>
+                          {t("вход")} · ${model.cost?.[0]?.input ?? 0} / {t("млн")}
+                        </div>
+                        <div>
+                          {t("выход")} · ${model.cost?.[0]?.output ?? 0} / {t("млн")}
+                        </div>
+                      </div>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onUse({ id: model.id, providerID: model.providerID })}
+                      onClick={() => void use(model)}
                       className={`flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] transition-colors ${
                         active
                           ? "border-accent/40 bg-accent/15 text-accent"
-                          : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
+                          : warned === keyOf(model)
+                            ? "border-warn/45 bg-warn/10 text-warn"
+                            : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
                       }`}
                     >
                       {active ? <Check size={11} /> : <Sparkles size={11} />}
-                      {active ? t("в сессии") : t("использовать")}
+                      {active
+                        ? t("в сессии")
+                        : warned === keyOf(model)
+                          ? t("Всё равно")
+                          : t("использовать")}
                     </button>
                   </div>
                 </article>

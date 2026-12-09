@@ -1,6 +1,6 @@
 import { Plus, Search } from "lucide-react"
 import type { Connection } from "../lib/types"
-import { t } from "../lib/i18n"
+import { t, useLang } from "../lib/i18n"
 import { shortcut } from "../lib/keys"
 
 
@@ -20,10 +20,16 @@ interface HeaderProps {
   children?: React.ReactNode
 }
 
-const STATUS: Record<Connection, { label: string; tone: string; dot: string }> = {
-  online: { label: "live", tone: "text-ok", dot: "bg-ok" },
-  connecting: { label: t("связь"), tone: "text-warn", dot: "bg-warn" },
-  offline: { label: "offline", tone: "text-bad", dot: "bg-bad" },
+// Tone is static; the label is translated at render time so a language switch needs no reload.
+const STATUS_TONE: Record<Connection, { tone: string; dot: string }> = {
+  online: { tone: "text-ok", dot: "bg-ok" },
+  connecting: { tone: "text-warn", dot: "bg-warn" },
+  offline: { tone: "text-bad", dot: "bg-bad" },
+}
+const STATUS_LABEL: Record<Connection, string> = {
+  online: "в сети",
+  connecting: "связь",
+  offline: "не в сети",
 }
 
 export function Header({
@@ -41,7 +47,8 @@ export function Header({
   onPalette,
   children,
 }: HeaderProps) {
-  const status = STATUS[connection]
+  useLang()
+  const status = { ...STATUS_TONE[connection], label: t(STATUS_LABEL[connection]) }
 
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 px-6 pb-5 pt-6 xl:px-8">

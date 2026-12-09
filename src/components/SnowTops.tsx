@@ -48,6 +48,8 @@ export function SnowTops() {
     const pointer = { x: -9999, y: -9999, vx: 0, vy: 0 }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     const restored: { host: HTMLElement; position: string }[] = []
+    const restoredContent: { el: HTMLElement; position: string; zIndex: string }[] = []
+    const lifted = new WeakSet<HTMLElement>()
     let raf = 0
     let last = 0
     let timer = 0
@@ -96,7 +98,9 @@ export function SnowTops() {
         width: "100%",
         height: `${HEIGHT}px`,
         pointerEvents: "none",
-        zIndex: "1",
+        // The drift sits on the panel edge, under the panel content: a caption or
+        // a KPI must never be crossed by a snowflake.
+        zIndex: "0",
         borderRadius: "inherit",
       })
       const ratio = dpr()
@@ -126,6 +130,17 @@ export function SnowTops() {
         const rect = cap.host.getBoundingClientRect()
         cap.left = rect.left
         cap.top = rect.top
+      }
+    }
+
+    const liftContent = (host: HTMLElement) => {
+      for (const child of Array.from(host.children)) {
+        if (!(child instanceof HTMLElement) || child.tagName === "CANVAS" || lifted.has(child)) continue
+        lifted.add(child)
+        restoredContent.push({ el: child, position: child.style.position, zIndex: child.style.zIndex })
+        const computed = getComputedStyle(child)
+        if (computed.position === "static") child.style.position = "relative"
+        if (computed.zIndex === "auto" || computed.position === "static") child.style.zIndex = "1"
       }
     }
 
@@ -160,6 +175,9 @@ export function SnowTops() {
           cap.targets = rebuilt.targets
           cap.lit = rebuilt.lit
         }
+        // Every direct child paints above the cap, so a caption or a KPI is never
+        // crossed by a flake. New children (data that arrived later) are lifted too.
+        liftContent(el)
         cap.left = rect.left
         cap.top = rect.top
       }
@@ -169,6 +187,12 @@ export function SnowTops() {
         if (keep.has(caps[index].host)) continue
         caps[index].canvas.remove()
         caps.splice(index, 1)
+      }
+
+      // A lifted child that left the DOM never needs its styles restored; dropping
+      // the record keeps a long session from holding detached subtrees alive.
+      for (let index = restoredContent.length - 1; index >= 0; index -= 1) {
+        if (!restoredContent[index].el.isConnected) restoredContent.splice(index, 1)
       }
 
       const key = caps.map((cap) => `${Math.round(cap.left)},${Math.round(cap.top)},${Math.round(cap.width)}`).join("|")
@@ -532,6 +556,10 @@ export function SnowTops() {
       window.removeEventListener("scroll", onScroll, true)
       for (const cap of caps) cap.canvas.remove()
       for (const entry of restored) entry.host.style.position = entry.position
+      for (const entry of restoredContent) {
+        entry.el.style.position = entry.position
+        entry.el.style.zIndex = entry.zIndex
+      }
     }
   }, [])
 

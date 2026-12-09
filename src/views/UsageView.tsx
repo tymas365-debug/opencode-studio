@@ -89,6 +89,9 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
               {t("30 дней")} <span className="text-text">{amount(last30)}</span>
             </span>
             <span>
+              {t("макс")} <span className="text-text">{amount(peak)}</span>
+            </span>
+            <span>
               {t("кэш")} <span className={cacheRate >= 50 ? "text-ok" : "text-muted"}>{cacheRate}%</span>
             </span>
           </div>

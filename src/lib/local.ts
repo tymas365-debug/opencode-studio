@@ -36,8 +36,9 @@ export interface UpdateInfo {
 
 export interface VoiceStatus {
   speaking: boolean
-  engine: "piper" | null
+  engine: "piper" | "gemini-live" | null
   cloud: boolean
+  live?: boolean
   tts: boolean
   stt: boolean
   whisper: boolean
@@ -231,6 +232,13 @@ export const local = {
   },
   voiceSpeak: (text: string) =>
     call<{ url: string; ms?: number }>("/local/voice/speak", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    }),
+  /** Gemini Live narrator; resolves when the spoken audio has finished. */
+  voiceLive: (text: string) =>
+    call<{ ok: boolean }>("/local/voice/live", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text }),

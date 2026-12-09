@@ -58,16 +58,26 @@ export function ConsolePanel({ directory, onClose }: { directory: string; onClos
     setStatus("stopped")
   }
 
+  // The shell reports raw states; the panel speaks the UI language.
+  const statusLabel = (value: string) => {
+    if (value === "running") return t("работает")
+    if (value === "starting") return t("запуск…")
+    if (value === "stopped") return t("остановлена")
+    if (value === "failed") return t("ошибка")
+    const exited = /^exited (\d+)$/.exec(value)
+    return exited ? t("завершена с кодом {code}", { code: exited[1] }) : value
+  }
+
   return (
     <div className="border-t border-line/70 bg-black/25">
       <div className="flex items-center gap-2 px-4 py-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">{t("консоль")}</span>
+        <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">{t("консоль")}</span>
         <span
           className={`font-mono text-[10.5px] ${
             status === "running" ? "text-ok" : status.startsWith("exited") ? "text-muted" : "text-warn"
           }`}
         >
-          {status === "running" ? t("работает") : status}
+          {statusLabel(status)}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-faint" title={directory}>
           {directory}

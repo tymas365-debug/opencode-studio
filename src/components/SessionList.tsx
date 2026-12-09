@@ -79,7 +79,7 @@ function SessionRow({
         <span className={`block truncate text-[12.5px] leading-snug ${active ? "text-text" : "text-text/80"}`} title={session.title?.trim() || undefined}>
           {session.title?.trim() || t("Без названия")}
           {inSplit && (
-            <span className="ml-1.5 shrink-0 rounded border border-line px-1 py-px align-middle font-mono text-[9.5px] uppercase tracking-[0.08em] text-faint">
+            <span className="ml-1.5 shrink-0 rounded border border-line px-1 py-px align-middle font-mono text-[10.5px] uppercase tracking-[0.08em] text-faint">
               {t("рядом")}
             </span>
           )}
@@ -186,7 +186,7 @@ function SessionListInner({
   )
 
   return (
-    <aside id="session-list" tabIndex={-1} aria-label={t("Сессии")} className="glass flex min-h-0 flex-col rounded-2xl outline-none">
+    <aside id="session-list" tabIndex={-1} aria-label={t("Сессии")} className="glass flex h-full min-h-0 flex-col rounded-2xl outline-none">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
           <div className="eyebrow">{t("сессии")}</div>
@@ -203,6 +203,17 @@ function SessionListInner({
         >
           <Plus size={15} />
         </button>
+      </div>
+
+      <div className="border-b border-line px-3 py-2">
+        <input
+          value={query}
+          onChange={(event) => onQuery?.(event.target.value)}
+          placeholder={t("Поиск по сессиям")}
+          aria-label={t("Поиск по сессиям")}
+          spellCheck={false}
+          className="h-8 w-full rounded-lg border border-line-field bg-white/[0.04] px-2.5 text-[12px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent/60"
+        />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">

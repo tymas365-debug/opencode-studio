@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
-import { cpus, tmpdir } from "node:os"
+import { cpus, homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -18,6 +18,12 @@ const TMP = path.join(tmpdir(), "opencode", "ocstudio", "voice")
 const MAX_TEXT = 6000
 const CHUNK_LIMIT = 280
 const THREADS = Math.max(2, Math.min(16, cpus().length))
+
+/** Gemini Live narrator: reads text verbatim without spending the TTS quota. */
+const LIVE_READ = process.env.STUDIO_LIVE_READ || path.join(homedir(), "tools", "live_read.py")
+const LIVE_PYTHON =
+  process.env.STUDIO_LIVE_PYTHON ||
+  path.join(homedir(), "AppData", "Roaming", "uv", "tools", "whisper-ctranslate2", "Scripts", "python.exe")
 
 /** Resolved per request: Electron sets STUDIO_VOICE_DIR before the server starts. */
 function voicePaths() {
@@ -115,6 +121,7 @@ export function voiceApi() {
 
   const piperReady = () => fs.existsSync(PIPER) && fs.existsSync(PIPER_MODEL)
   const whisperReady = () => fs.existsSync(WHISPER) && fs.existsSync(WHISPER_MODEL)
+  const liveReady = () => fs.existsSync(LIVE_PYTHON) && fs.existsSync(LIVE_READ)
 
   const cleanupLater = (file) => {
     const timer = setTimeout(() => {
@@ -200,12 +207,66 @@ export function voiceApi() {
       if (url.pathname === "/local/voice/state" && req.method === "GET") {
         reply(res, 200, {
           speaking: false,
-          engine: piperReady() ? "piper" : null,
-          cloud: false,
+          engine: liveReady() ? "gemini-live" : piperReady() ? "piper" : null,
+          cloud: liveReady(),
+          live: liveReady(),
           tts: piperReady(),
           stt: whisperReady(),
           whisper: false,
         })
+        return
+      }
+
+      if (url.pathname === "/local/voice/live" && req.method === "POST") {
+        const payload = await readJson(req)
+        const text = String(payload.text || "").slice(0, MAX_TEXT).trim()
+        if (!text) {
+          reply(res, 400, { error: "пустой текст" })
+          return
+        }
+        if (!liveReady()) {
+          reply(res, 503, { error: "Gemini Live не установлен" })
+          return
+        }
+        fs.mkdirSync(TMP, { recursive: true })
+        const file = path.join(TMP, `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.txt`)
+        fs.writeFileSync(file, text, "utf8")
+        const child = spawn(LIVE_PYTHON, [LIVE_READ, file], {
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+        let stderr = ""
+        child.stderr?.on("data", (chunk) => {
+          stderr += chunk
+          if (stderr.length > 8000) stderr = stderr.slice(-8000)
+        })
+        const code = await new Promise((resolve) => {
+          const timeout = setTimeout(() => {
+            try {
+              child.kill()
+            } catch {
+              /* already gone */
+            }
+          }, 30 * 60 * 1000)
+          child.once("exit", (value) => {
+            clearTimeout(timeout)
+            resolve(value)
+          })
+          child.once("error", () => {
+            clearTimeout(timeout)
+            resolve(-1)
+          })
+        })
+        try {
+          fs.unlinkSync(file)
+        } catch {
+          /* already gone */
+        }
+        if (code === 0) {
+          reply(res, 200, { ok: true })
+        } else {
+          reply(res, 503, { error: `Gemini Live не ответил (${code}): ${stderr.slice(-200) || "no output"}` })
+        }
         return
       }
 
@@ -264,7 +325,9 @@ export function voiceApi() {
       }
 
       if (url.pathname === "/local/voice/stop" && req.method === "POST") {
-        // Playback lives in the browser; the server only keeps generated WAV files.
+        // Browser playback is stopped by the client; the Live narrator runs its
+        // own ffplay, so the server kills that process too.
+        spawn("taskkill", ["/F", "/IM", "ffplay.exe"], { windowsHide: true, stdio: "ignore" })
         reply(res, 200, { ok: true })
         return
       }

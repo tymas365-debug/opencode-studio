@@ -12,3 +12,17 @@ export function setSplitPane(sessionID: string | null): void {
 export function getSplitPane(): string | null {
   return split
 }
+
+/**
+ * Which composer last had the user's attention. Two composers are on screen in
+ * split view; a global shortcut (dictation) must not start in both at once.
+ */
+let pane: "main" | "secondary" = "main"
+
+export function setActivePane(next: "main" | "secondary"): void {
+  pane = next
+}
+
+export function getActivePane(): "main" | "secondary" {
+  return pane
+}

@@ -5,6 +5,7 @@ import { local } from "../lib/local"
 import { blobToWav } from "../lib/audio"
 import { onSkillQueued, takeQueuedSkill } from "../lib/skillQueue"
 import { onCompose, takeCompose } from "../lib/composeQueue"
+import { getActivePane, setActivePane } from "../lib/activePane"
 import { AttachMenu } from "./AttachMenu"
 import { AgentPicker, ModelPicker } from "./Pickers"
 import { t } from "../lib/i18n"
@@ -21,11 +22,14 @@ interface ComposerProps {
   commands: CommandInfo[]
   skills: SkillInfo[]
   directory: string
-  onSend: (text: string, attachments: Attachment[]) => void
+  /** Returning false means the message never left: the composer keeps the text. */
+  onSend: (text: string, attachments: Attachment[]) => boolean | Promise<boolean | void> | void
   onStop: () => void
   disabled?: boolean
   /** Where the unsent draft belongs: survives a reload, a crash and a session switch. */
   draftKey?: string | null
+  /** Split view renders two composers; only the one with attention takes the mic. */
+  pane?: "main" | "secondary"
 }
 
 export function Composer({
@@ -43,6 +47,7 @@ export function Composer({
   onStop,
   disabled,
   draftKey,
+  pane = "main",
 }: ComposerProps) {
   const [value, setValue] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -263,6 +268,8 @@ export function Composer({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Split view has two composers; the shortcut belongs to the pane the user touched last.
+      if (getActivePane() !== pane) return
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "m") {
         event.preventDefault()
         controls.current.toggle()
@@ -275,7 +282,7 @@ export function Composer({
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [dictation])
+  }, [dictation, pane])
 
   useEffect(
     () => () => {
@@ -295,23 +302,38 @@ export function Composer({
     return commands.filter((command) => command.name.toLowerCase().includes(slash)).slice(0, 7)
   }, [commands, slash])
 
-  const submit = () => {
-    if ((!value.trim() && attachments.length === 0) || disabled) return
-    onSend(value, attachments)
-    setValue("")
-    setAttachments([])
-    if (draftKey) {
-      try {
-        window.localStorage.removeItem(`ocstudio.draft:${draftKey}`)
-      } catch {
-        /* private mode */
+  const sending = useRef(false)
+
+  const submit = async () => {
+    if ((!value.trim() && attachments.length === 0) || disabled || sending.current) return
+    sending.current = true
+    try {
+      // Do not clear the field until the API accepts the message: a failed send
+      // must not cost the user a prompt they spent minutes writing.
+      const sent = await onSend(value, attachments)
+      if (sent === false) return
+      setValue("")
+      setAttachments([])
+      if (draftKey) {
+        try {
+          window.localStorage.removeItem(`ocstudio.draft:${draftKey}`)
+        } catch {
+          /* private mode */
+        }
       }
+    } finally {
+      sending.current = false
     }
   }
 
   return (
-    <div className="border-t border-line/80 bg-black/25 px-4 py-3.5 backdrop-blur-xl">
-      <div className="glass-sunken relative rounded-2xl transition-colors duration-200 focus-within:border-white/20">
+    <div
+      onPointerDownCapture={() => setActivePane(pane)}
+      onFocusCapture={() => setActivePane(pane)}
+      className="border-t border-line/80 bg-black/25 px-4 py-3.5 backdrop-blur-xl"
+    >
+      <div className="w-full">
+        <div className="glass-sunken relative rounded-2xl transition-[border-color,box-shadow] duration-200 focus-within:border-accent/35 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-accent)_16%,transparent)]">
         {commandList.length > 0 && (
           <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-full overflow-hidden rounded-xl p-1.5">
             <div className="flex items-center gap-1.5 px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
@@ -480,6 +502,7 @@ export function Composer({
             </button>
           )}
         </div>
+      </div>
       </div>
     </div>
   )

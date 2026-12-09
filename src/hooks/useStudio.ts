@@ -3,13 +3,17 @@ import { api, ApiError, subscribeEvents, type ServerInfo } from "../lib/api"
 import { local } from "../lib/local"
 import type {
   AgentInfo,
+  AssistantPart,
   Attachment,
   CommandInfo,
   Connection,
   FileDiff,
+  FormAnswer,
+  FormInfo,
   LiveMessage,
   MessageInfo,
   ModelInfo,
+  ModelRef,
   PermissionRequest,
   RunGroup,
   RunItem,
@@ -42,9 +46,24 @@ interface StudioState {
   live: LiveMessage | null
   status: SessionStatus
   permissions: PermissionRequest[]
+  forms: FormInfo[]
   loadingMessages: boolean
   synced: boolean
   notice: string | null
+}
+
+/** The last model change, kept so a misclick in any picker can be taken back. */
+interface ModelSwitch {
+  sessionID: string
+  from: ModelRef | null
+  fromName: string
+  toName: string
+}
+
+/** Archiving is instant and hides the session, so the undo needs its name up front. */
+interface ArchiveUndo {
+  sessionID: string
+  title: string
 }
 
 const emptyState: StudioState = {
@@ -63,6 +82,7 @@ const emptyState: StudioState = {
   live: null,
   status: "unknown",
   permissions: [],
+  forms: [],
   loadingMessages: false,
   synced: false,
   notice: null,
@@ -70,6 +90,20 @@ const emptyState: StudioState = {
 
 function sortSessions(sessions: SessionInfo[]) {
   return [...sessions].sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+}
+
+/** The service pages sessions 50 at a time; the list should show the whole history. */
+async function fetchAllSessions(): Promise<SessionInfo[]> {
+  const all: SessionInfo[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 10; page += 1) {
+    const result = await api.sessions({ limit: 200, order: "desc", cursor })
+    all.push(...(result.data ?? []))
+    const next = result.cursor?.next ?? null
+    if (!next) break
+    cursor = next
+  }
+  return all
 }
 
 function toolText(content: ToolContent[] | undefined): string {
@@ -102,9 +136,115 @@ function progressText(metadata: Record<string, unknown> | undefined): string {
   return text.sort((a, b) => b.length - a.length)[0]?.slice(0, 180) ?? ""
 }
 
+/** Turns a live stream into a normal message so a finished step stays visible. */
+function liveToMessage(live: LiveMessage): MessageInfo {
+  const content: AssistantPart[] = []
+  for (const key of live.sequence) {
+    if (key.startsWith("t")) {
+      const text = live.texts[Number(key.slice(1))]
+      if (text) content.push({ type: "text", text })
+    } else if (key.startsWith("r")) {
+      const text = live.reasoning[Number(key.slice(1))]
+      if (text) content.push({ type: "reasoning", text })
+    } else if (key.startsWith("x")) {
+      const tool = live.tools.find((item) => `x${item.id}` === key)
+      if (tool) {
+        content.push({
+          type: "tool",
+          id: tool.id,
+          name: tool.name,
+          state: {
+            status: tool.status,
+            input: tool.input,
+            content: tool.content,
+            error: tool.error,
+          },
+        })
+      }
+    }
+  }
+  return {
+    id: live.id,
+    type: "assistant",
+    agent: live.agent,
+    model: live.model,
+    time: { created: live.started },
+    content,
+  }
+}
+
+/** Replaces the live draft with the full part list the service just sent. */
+function applyContent(draft: LiveMessage, content: AssistantPart[]) {
+  const texts: Record<number, string> = {}
+  const reasoning: Record<number, string> = {}
+  const tools: LiveMessage["tools"] = []
+  const sequence: string[] = []
+  let textIndex = 0
+  let reasoningIndex = 0
+  for (const part of content) {
+    if (part.type === "text") {
+      texts[textIndex] = part.text ?? ""
+      sequence.push(`t${textIndex}`)
+      textIndex += 1
+    } else if (part.type === "reasoning") {
+      reasoning[reasoningIndex] = part.text ?? ""
+      sequence.push(`r${reasoningIndex}`)
+      reasoningIndex += 1
+    } else if (part.type === "tool" && part.id) {
+      const state = part.state
+      tools.push({
+        id: part.id,
+        name: part.name ?? "tool",
+        status: (state?.status ?? "completed") as LiveMessage["tools"][number]["status"],
+        input: state?.input,
+        content: state?.content,
+        error: state?.error ? String((state.error as { message?: string }).message ?? state.error) : undefined,
+      })
+      sequence.push(`x${part.id}`)
+    }
+  }
+  draft.texts = texts
+  draft.reasoning = reasoning
+  draft.tools = tools
+  draft.sequence = sequence
+}
+
+/** A finished question becomes a readable card in the feed, like OpenCode shows it. */
+function buildFormNote(form: FormInfo, answer: FormAnswer, source: "studio" | "opencode"): MessageInfo {
+  const items: { question: string; answer: string }[] = []
+  for (const field of form.fields) {
+    const value = answer[field.key]
+    if (value === undefined) continue
+    let shown: string
+    if (Array.isArray(value)) {
+      shown = value
+        .map((item) =>
+          field.type === "multiselect"
+            ? field.options.find((option) => option.value === item)?.label ?? item
+            : item,
+        )
+        .join(", ")
+    } else if (typeof value === "boolean") {
+      shown = value ? t("Да") : t("Нет")
+    } else {
+      shown = String(value)
+    }
+    items.push({ question: field.title ?? field.key, answer: shown })
+  }
+  return {
+    id: `form_${form.id}`,
+    type: "user",
+    time: { created: Date.now() },
+    text: [`${t("Ответ на вопрос")}: ${form.title}`, ...items.map((item) => `${item.question}: ${item.answer}`)].join("\n"),
+    metadata: { formAnswers: { title: form.title, items, source } },
+  }
+}
+
 export function useStudio() {
   const [state, setState] = useState<StudioState>(emptyState)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [modelSwitch, setModelSwitch] = useState<ModelSwitch | null>(null)
+  const [archiveUndo, setArchiveUndo] = useState<ArchiveUndo | null>(null)
   const [activity, setActivity] = useState<Record<string, SessionActivity>>({})
   const [background, setBackground] = useState<string[]>([])
   const activeRef = useRef<string | null>(null)
@@ -127,6 +267,8 @@ export function useStudio() {
   stateRef.current = state
   const goalSending = useRef(new Set<string>())
   const goalCooldown = useRef(new Map<string, number>())
+  /** Forms this studio answered itself, so the echo from the service is not repeated. */
+  const handledForms = useRef(new Set<string>())
   const rawListeners = useRef(new Set<(event: { type: string; data: Record<string, unknown> }) => void>())
 
   const patch = useCallback((next: Partial<StudioState> | ((current: StudioState) => Partial<StudioState>)) => {
@@ -325,8 +467,7 @@ export function useStudio() {
 
   const refreshSessions = useCallback(async () => {
     try {
-      const result = await api.sessions()
-      patch({ sessions: sortSessions(result.data ?? []) })
+      patch({ sessions: sortSessions(await fetchAllSessions()) })
     } catch {
       /* the connection banner already reports outages */
     }
@@ -336,16 +477,17 @@ export function useStudio() {
     patch({ connection: "connecting", notice: null })
 
     const load = async () => {
-      const [info, location, models, sessions, fallback, limits, agents, commands, skills] = await Promise.all([
+      const [info, location, models, sessions, fallback, limits, agents, commands, skills, forms] = await Promise.all([
         api.info(),
         api.location().catch(() => null),
         api.models().catch(() => ({ data: [] as ModelInfo[] })),
-        api.sessions(),
+        fetchAllSessions(),
         api.defaultModel().catch(() => null),
         api.limits().catch(() => ({ data: null })),
         api.agents().catch(() => ({ data: [] as AgentInfo[] })),
         api.commands().catch(() => ({ data: [] as CommandInfo[] })),
         api.skills().catch(() => ({ data: [] as SkillInfo[] })),
+        api.forms().catch(() => ({ data: [] as FormInfo[] })),
       ])
       patch({
         connection: "online",
@@ -358,7 +500,8 @@ export function useStudio() {
         agents: (agents.data ?? []).filter((agent) => !agent.hidden),
         commands: commands.data ?? [],
         skills: skills.data ?? [],
-        sessions: sortSessions(sessions.data ?? []),
+        forms: forms.data ?? [],
+        sessions: sortSessions(sessions),
       })
     }
 
@@ -392,6 +535,19 @@ export function useStudio() {
   useEffect(() => {
     const mergeLive = (assistantID: string, update: (draft: LiveMessage) => void) => {
       if (activeRef.current == null) return
+      // A turn may contain several assistant messages (one per step). Keep the
+      // finished one in the feed while the next step starts streaming.
+      if (liveRef.current && liveRef.current.id !== assistantID) {
+        const finished = liveToMessage(liveRef.current)
+        liveRef.current = null
+        if (finished.content && finished.content.length > 0) {
+          setState((current) =>
+            current.messages.some((item) => item.id === finished.id)
+              ? current
+              : { ...current, messages: [...current.messages, finished] },
+          )
+        }
+      }
       const draft: LiveMessage =
         liveRef.current && liveRef.current.id === assistantID
           ? liveRef.current
@@ -503,6 +659,83 @@ export function useStudio() {
             }))
             return
           }
+          case "form.created": {
+            const form = data.form as FormInfo
+            if (!form?.id) return
+            setState((current) => ({
+              ...current,
+              forms: [...current.forms.filter((item) => item.id !== form.id), form],
+            }))
+            return
+          }
+          case "form.replied": {
+            const formID = data.id as string
+            const answer = data.answer as FormAnswer | undefined
+            const sessionID = data.sessionID as string
+            const form = stateRef.current.forms.find((item) => item.id === formID)
+            const own = handledForms.current.has(formID)
+            handledForms.current.delete(formID)
+            setState((current) => ({
+              ...current,
+              forms: current.forms.filter((item) => item.id !== formID),
+              messages:
+                form && answer && !current.messages.some((item) => item.id === `form_${formID}`)
+                  ? [...current.messages, buildFormNote(form, answer, own ? "studio" : "opencode")]
+                  : current.messages,
+            }))
+            // The agent must know which client answered. Our own answer already
+            // pushed its note; an answer from the original app is announced here.
+            if (!own && form && answer && sessionID) {
+              const lines = buildFormNote(form, answer, "opencode").text ?? ""
+              void api.synthetic(sessionID, `[OpenCode] ${lines}`, {
+                source: "opencode",
+                formID,
+              }).catch(() => undefined)
+            }
+            return
+          }
+          case "form.cancelled": {
+            const formID = data.id as string
+            setState((current) => ({ ...current, forms: current.forms.filter((item) => item.id !== formID) }))
+            return
+          }
+          case "session.model.selected": {
+            const model = data.model as ModelRef | undefined
+            const previous = data.previous as ModelRef | undefined
+            if (!model) return
+            const note: MessageInfo | null = isActive
+              ? { id: `evt_model_${Date.now()}`, type: "model-switched", time: { created: Date.now() }, model, previous }
+              : null
+            setState((current) => ({
+              ...current,
+              sessions: current.sessions.map((session) =>
+                session.id === sessionID ? { ...session, model } : session,
+              ),
+              messages: note ? [...current.messages, note] : current.messages,
+            }))
+            return
+          }
+          case "session.agent.selected": {
+            const agent = data.agent as string | undefined
+            if (!agent) return
+            const note: MessageInfo | null = isActive
+              ? {
+                  id: `evt_agent_${Date.now()}`,
+                  type: "agent-switched",
+                  time: { created: Date.now() },
+                  agent,
+                  previous: data.previous as string | undefined,
+                }
+              : null
+            setState((current) => ({
+              ...current,
+              sessions: current.sessions.map((session) =>
+                session.id === sessionID ? { ...session, agent } : session,
+              ),
+              messages: note ? [...current.messages, note] : current.messages,
+            }))
+            return
+          }
           case "session.execution.failed": {
             if (!isActive) return
             const error = data.error as { message?: string } | undefined
@@ -520,6 +753,43 @@ export function useStudio() {
               draft.agent = data.agent as string | undefined
               draft.model = data.model as LiveMessage["model"]
             })
+            return
+          }
+          case "session.text.started": {
+            const assistantID = data.assistantMessageID as string
+            const ordinal = Number(data.ordinal ?? 0)
+            mergeLive(assistantID, (draft) => {
+              const key = `t${ordinal}`
+              if (!draft.sequence.includes(key)) draft.sequence.push(key)
+              if (draft.texts[ordinal] === undefined) draft.texts[ordinal] = ""
+            })
+            return
+          }
+          case "session.text.ended": {
+            const assistantID = data.assistantMessageID as string
+            const ordinal = Number(data.ordinal ?? 0)
+            mergeLive(assistantID, (draft) => {
+              const key = `t${ordinal}`
+              if (!draft.sequence.includes(key)) draft.sequence.push(key)
+              draft.texts[ordinal] = String(data.text ?? "")
+            })
+            return
+          }
+          case "session.reasoning.ended": {
+            const assistantID = data.assistantMessageID as string
+            const ordinal = Number(data.ordinal ?? 0)
+            mergeLive(assistantID, (draft) => {
+              const key = `r${ordinal}`
+              if (!draft.sequence.includes(key)) draft.sequence.push(key)
+              draft.reasoning[ordinal] = String(data.text ?? "")
+            })
+            return
+          }
+          case "session.message.content.updated": {
+            const assistantID = data.messageID as string
+            const content = data.content as AssistantPart[] | undefined
+            if (!assistantID || !Array.isArray(content)) return
+            mergeLive(assistantID, (draft) => applyContent(draft, content))
             return
           }
           case "session.text.delta": {
@@ -807,13 +1077,13 @@ export function useStudio() {
   }, [runs])
 
   const send = useCallback(
-    async (rawText: string, attachments: Attachment[] = []) => {
+    async (rawText: string, attachments: Attachment[] = []): Promise<boolean> => {
       const trimmed = rawText.trim()
-      if (!trimmed && attachments.length === 0) return
+      if (!trimmed && attachments.length === 0) return true
       let sessionID = activeRef.current
       if (!sessionID) {
         const session = await createSession()
-        if (!session) return
+        if (!session) return false
         sessionID = session.id
       }
       const optimistic: MessageInfo = {
@@ -839,13 +1109,19 @@ export function useStudio() {
           await api.prompt(sessionID, trimmed, attachments)
         }
         void refreshSessions()
+        return true
       } catch (error) {
         setState((current) => ({
           ...current,
           messages: current.messages.filter((message) => message.id !== optimistic.id),
           status: "idle",
         }))
-        setActionError(error instanceof ApiError ? error.message : t("Сообщение не отправилось"))
+        setActionError(
+          error instanceof ApiError
+            ? t("{error} — текст вернулся в поле ввода", { error: error.message })
+            : t("Сообщение не отправилось — текст вернулся в поле ввода"),
+        )
+        return false
       }
     },
     [createSession, refreshSessions, resetLive, state.commands, trackActivity],
@@ -888,23 +1164,53 @@ export function useStudio() {
           ...current,
           sessions: current.sessions.map((session) => (session.id === sessionID ? { ...session, model } : session)),
         }))
+        return true
       } catch (error) {
         setActionError(error instanceof ApiError ? error.message : t("Не удалось сменить модель"))
+        return false
       }
     },
     [],
   )
 
+  const modelName = useCallback((ref: ModelRef | null | undefined) => {
+    if (!ref) return t("модель")
+    const found = stateRef.current.models.find(
+      (model) => model.id === ref.id && model.providerID === ref.providerID,
+    )
+    return found?.name || found?.modelID || ref.id
+  }, [])
+
   const switchModel = useCallback(
     async (model: { id: string; providerID: string; variant?: string }) => {
-      if (!activeRef.current) {
-        patch({ models: state.models })
-        return
+      // A pick with no session open used to be dropped silently. Create the session
+      // first so the choice always lands somewhere the user can see it.
+      let sessionID = activeRef.current
+      if (!sessionID) {
+        const session = await createSession()
+        if (!session) return false
+        sessionID = session.id
       }
-      await setSessionModel(activeRef.current, model)
+      const session = stateRef.current.sessions.find((item) => item.id === sessionID)
+      const from = session?.model ?? stateRef.current.defaultModel ?? null
+      if (from && from.id === model.id && from.providerID === model.providerID) return true
+      const ok = await setSessionModel(sessionID, model)
+      if (!ok) return false
+      setModelSwitch({ sessionID, from, fromName: modelName(from), toName: modelName(model) })
+      return true
     },
-    [patch, setSessionModel, state.models],
+    [createSession, modelName, setSessionModel],
   )
+
+  const undoModelSwitch = useCallback(async () => {
+    const entry = modelSwitch
+    if (!entry) return
+    setModelSwitch(null)
+    if (!entry.from) return
+    await setSessionModel(entry.sessionID, entry.from)
+  }, [modelSwitch, setSessionModel])
+
+  const dismissModelSwitch = useCallback(() => setModelSwitch(null), [])
 
   const promptSession = useCallback(
     async (sessionID: string, text: string, attachments: Attachment[] = []) => {
@@ -940,6 +1246,40 @@ export function useStudio() {
   )
 
   const dismissError = useCallback(() => setActionError(null), [])
+
+  const replyForm = useCallback(
+    async (form: FormInfo, answer: FormAnswer) => {
+      handledForms.current.add(form.id)
+      try {
+        await api.replyForm(form.sessionID, form.id, answer)
+        const note = buildFormNote(form, answer, "studio")
+        setState((current) => ({
+          ...current,
+          forms: current.forms.filter((item) => item.id !== form.id),
+          messages: current.messages.some((item) => item.id === note.id) ? current.messages : [...current.messages, note],
+        }))
+        void api
+          .synthetic(form.sessionID, `[Studio] ${note.text ?? ""}`, { source: "studio", formID: form.id })
+          .catch(() => undefined)
+      } catch (error) {
+        handledForms.current.delete(form.id)
+        setActionError(error instanceof ApiError ? error.message : t("Ответ не отправлен"))
+      }
+    },
+    [],
+  )
+
+  const cancelForm = useCallback(
+    async (form: FormInfo) => {
+      try {
+        await api.cancelForm(form.sessionID, form.id)
+      } catch {
+        /* the form may already be settled; hiding it is enough */
+      }
+      setState((current) => ({ ...current, forms: current.forms.filter((item) => item.id !== form.id) }))
+    },
+    [],
+  )
 
   const [diff, setDiff] = useState<FileDiff[]>([])
   const [diffLoading, setDiffLoading] = useState(false)
@@ -1035,9 +1375,12 @@ export function useStudio() {
 
   const archiveSession = useCallback(
     async (sessionID: string) => {
+      const title = stateRef.current.sessions.find((session) => session.id === sessionID)?.title?.trim() ?? ""
       try {
         await api.archive(sessionID, true)
         setState((current) => ({ ...current, sessions: current.sessions.filter((session) => session.id !== sessionID) }))
+        // The session is gone from the list now; keep its name for the undo toast.
+        setArchiveUndo({ sessionID, title })
         void refreshSessions()
       } catch (error) {
         setActionError(error instanceof ApiError ? error.message : t("Не удалось архивировать"))
@@ -1045,6 +1388,20 @@ export function useStudio() {
     },
     [refreshSessions],
   )
+
+  const undoArchive = useCallback(async () => {
+    const entry = archiveUndo
+    if (!entry) return
+    setArchiveUndo(null)
+    try {
+      await api.archive(entry.sessionID, false)
+      void refreshSessions()
+    } catch (error) {
+      setActionError(error instanceof ApiError ? error.message : t("Не удалось вернуть сессию"))
+    }
+  }, [archiveUndo, refreshSessions])
+
+  const dismissArchive = useCallback(() => setArchiveUndo(null), [])
 
   const setAgent = useCallback(async (sessionID: string, agent: string) => {
     setState((current) => ({
@@ -1136,7 +1493,15 @@ export function useStudio() {
     sendToBackground,
     dismissBackground,
     switchModel,
+    modelSwitch,
+    undoModelSwitch,
+    dismissModelSwitch,
+    archiveUndo,
+    undoArchive,
+    dismissArchive,
     replyPermission,
+    replyForm,
+    cancelForm,
     refreshSessions,
     renameSession,
     deleteSession,

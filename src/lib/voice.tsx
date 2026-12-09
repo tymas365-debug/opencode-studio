@@ -5,6 +5,9 @@ import { t } from "./i18n"
 
 
 const AUTO_KEY = "ocstudio.autospeak"
+const ENGINE_KEY = "ocstudio.voiceEngine"
+
+export type VoiceEngine = "piper" | "live" | "live-fallback"
 
 interface VoiceContextValue {
   /** A message is being read out loud right now. */
@@ -14,9 +17,14 @@ interface VoiceContextValue {
   /** Read every finished answer automatically. */
   auto: boolean
   setAuto: (value: boolean) => void
+  /** Which narrator to use: local Piper, Gemini Live, or Live with Piper as a fallback. */
+  engine: VoiceEngine
+  setEngine: (value: VoiceEngine) => void
   error: string | null
   clearError: () => void
   speak: (text: string) => Promise<boolean>
+  /** A short status line, skipped while a longer answer is being read. */
+  announce: (text: string) => void
   stop: () => Promise<void>
 }
 
@@ -39,11 +47,22 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       return false
     }
   })
+  const [engine, setEngineState] = useState<VoiceEngine>(() => {
+    try {
+      const saved = window.localStorage.getItem(ENGINE_KEY)
+      if (saved === "piper" || saved === "live" || saved === "live-fallback") return saved
+    } catch {
+      /* private mode */
+    }
+    return "live-fallback"
+  })
 
   const audio = useRef<HTMLAudioElement | null>(null)
   const playbackDone = useRef<(() => void) | null>(null)
   const session = useRef(0)
   const mounted = useRef(true)
+  const speakingRef = useRef(false)
+  speakingRef.current = speaking
 
   useEffect(
     () => () => {
@@ -127,6 +146,23 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
       const synthesize = (part: string) => local.voiceSpeak(part).then((result) => result.url)
 
       try {
+        if (engine !== "piper") {
+          // Gemini Live reads the answer verbatim and does not spend the cloud
+          // TTS quota. "live" wants the cloud only; the fallback mode drops to
+          // Piper when the proxy or network is unavailable.
+          const live = await local.voiceLive(clean).catch(() => null)
+          if (run !== session.current) return true
+          if (live?.ok) return true
+          if (engine === "live") {
+            if (mounted.current && run === session.current) {
+              setError(
+                t("Gemini Live недоступен. Включи VPN или прокси, либо выбери другой движок озвучки."),
+              )
+            }
+            return false
+          }
+        }
+
         // Pipeline: play the current chunk while the next one is being synthesised.
         let next = synthesize(chunks[0])
         for (let index = 0; index < chunks.length; index += 1) {
@@ -150,6 +186,15 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [play],
   )
 
+  const announce = useCallback(
+    (text: string) => {
+      // Never cut a full answer off with a status line.
+      if (speakingRef.current || !text.trim()) return
+      void speak(text)
+    },
+    [speak],
+  )
+
   const setAuto = useCallback(
     (value: boolean) => {
       setAutoState(value)
@@ -163,10 +208,25 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [stop],
   )
 
+  const setEngine = useCallback(
+    (value: VoiceEngine) => {
+      setEngineState(value)
+      try {
+        window.localStorage.setItem(ENGINE_KEY, value)
+      } catch {
+        /* private mode */
+      }
+      void stop()
+    },
+    [stop],
+  )
+
   const clearError = useCallback(() => setError(null), [])
 
   return (
-    <VoiceContext.Provider value={{ speaking, spoken, auto, setAuto, error, clearError, speak, stop }}>
+    <VoiceContext.Provider
+      value={{ speaking, spoken, auto, setAuto, engine, setEngine, error, clearError, speak, announce, stop }}
+    >
       {children}
     </VoiceContext.Provider>
   )

@@ -49,7 +49,16 @@ function checkLabel(check: GithubCheck): string {
 }
 
 export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendToAgent: (text: string) => void }) {
-  const cwd = studio.directory
+  const [cwd, setCwd] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem("ocstudio.githubCwd")
+      if (saved) return saved
+    } catch {
+      /* private mode */
+    }
+    return studio.activeSession?.location?.directory || studio.directory
+  })
+  const [path, setPath] = useState(cwd)
   const [status, setStatus] = useState<GithubStatus | null>(null)
   const [pulls, setPulls] = useState<GithubPull[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -85,6 +94,31 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   useEffect(() => {
     void load()
   }, [load])
+
+  // No saved choice: follow the session the person is actually working in.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("ocstudio.githubCwd")) return
+    } catch {
+      return
+    }
+    const next = studio.activeSession?.location?.directory || studio.directory
+    if (next) {
+      setPath(next)
+      setCwd(next)
+    }
+  }, [studio.activeSession?.location?.directory, studio.directory])
+
+  const applyPath = () => {
+    const next = path.trim()
+    if (!next) return
+    setCwd(next)
+    try {
+      window.localStorage.setItem("ocstudio.githubCwd", next)
+    } catch {
+      /* private mode */
+    }
+  }
 
   const current = useMemo(() => pulls.find((pull) => pull.number === selected) ?? pulls[0] ?? null, [pulls, selected])
 
@@ -159,6 +193,29 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
               )}
             </div>
             {status?.cwd && <div className="mt-1 truncate font-mono text-[10.5px] text-faint">{status.cwd}</div>}
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault()
+                    applyPath()
+                  }
+                }}
+                placeholder="C:\\путь\\к\\репозиторию"
+                aria-label={t("Папка репозитория")}
+                spellCheck={false}
+                className="h-7 min-w-0 flex-1 rounded-lg border border-line-field bg-black/20 px-2 font-mono text-[10.5px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent/60"
+              />
+              <button
+                type="button"
+                onClick={applyPath}
+                className="h-7 shrink-0 rounded-lg border border-line px-2 text-[10.5px] text-muted transition-colors hover:text-text"
+              >
+                {t("Проверить")}
+              </button>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {repo?.url && (
@@ -192,8 +249,38 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
           </div>
         )}
         {ghMissing && (
-          <div className="mt-4 rounded-xl border border-bad/30 bg-bad/[0.06] p-3 text-[12px] text-bad">
-            {t(" gh не найден. Установи GitHub CLI и повтори проверку. ")}</div>
+          <div className="mt-4 rounded-xl border border-bad/30 bg-bad/[0.06] p-3">
+            <div className="text-[12px] text-bad">{t("gh не найден. Без него GitHub в студии не работает.")}</div>
+            <ol className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-faint">
+              <li className="flex items-center gap-2">
+                <span className="font-mono text-[10.5px] text-muted">1</span>
+                <code className="rounded-md border border-line bg-black/30 px-2 py-1 font-mono text-[11px] text-text/85">winget install GitHub.cli</code>
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText("winget install GitHub.cli")}
+                  className="rounded-md border border-line px-2 py-1 font-mono text-[10.5px] text-faint transition-colors hover:text-text"
+                >
+                  {t("копировать")}
+                </button>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="font-mono text-[10.5px] text-muted">2</span>
+                <span>{t("Перезапусти студию, чтобы gh попал в PATH.")}</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="font-mono text-[10.5px] text-muted">3</span>
+                <span>{t("Войди в аккаунт командой")} <code className="font-mono text-[11px] text-text/85">gh auth login</code>.</span>
+              </li>
+            </ol>
+            <a
+              href="https://cli.github.com"
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-block text-[11.5px] text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
+            >
+              {t("Скачать GitHub CLI")}
+            </a>
+          </div>
         )}
 
         {authMissing && (

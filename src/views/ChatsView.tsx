@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Columns2, Columns3, FileDiff as FileDiffIcon, Minimize2, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
+import { Columns2, Columns3, FileDiff as FileDiffIcon, Minimize2, MoreHorizontal, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import type { AssistantPart, MessageInfo, ModelRef, SessionInfo } from "../lib/types"
 import { Composer } from "../components/Composer"
+import { ConfirmDialog } from "../components/ConfirmDialog"
 import { ConsolePanel } from "../components/ConsolePanel"
 import { DiffDrawer } from "../components/DiffDrawer"
 import { GoalBar } from "../components/GoalBar"
 import { GoalDialog } from "../components/GoalDialog"
 import { MultiRunDialog } from "../components/MultiRunDialog"
+import { FormPrompt } from "../components/FormPrompt"
 import { SecondaryPane } from "../components/SecondaryPane"
 import { SplitPicker } from "../components/SplitPicker"
 import { Inspector } from "../components/Inspector"
@@ -50,21 +52,26 @@ export function ChatsView({
   openRunSignal?: number
   openGoalSignal?: number
 }) {
-  const bottom = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [diffOpen, setDiffOpen] = useState(false)
   const [goalOpen, setGoalOpen] = useState(false)
   const [runOpen, setRunOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
+  const [confirmCompact, setConfirmCompact] = useState(false)
   const [rejecting, setRejecting] = useState<{ id: string; reason: string } | null>(null)
+  const [expandedResources, setExpandedResources] = useState<Record<string, boolean>>({})
   const splitID = useSplit()
   const composerRef = useRef<HTMLDivElement>(null)
   const voice = useVoice()
   const { auto: voiceAuto, speak: voiceSpeak } = voice
   const spokenTurn = useRef<string | null>(null)
-  const finished = useRef(false)
+  const busyTurn = useRef(false)
+  const announced = useRef<string | null>(null)
 
   const models = useMemo(
     () => new Map(studio.models.map((model) => [`${model.providerID}:${model.id}`, model.name || model.modelID])),
@@ -94,10 +101,42 @@ export function ChatsView({
     studio.clearDiff()
   }, [studio.activeID])
 
+  const scrollToBottom = useCallback(() => {
+    const element = scroller.current
+    if (element) element.scrollTop = element.scrollHeight
+  }, [])
+
+  // Opening a session always lands on the newest message, even when images and
+  // code blocks change the height after the first paint.
+  useEffect(() => {
+    if (!studio.activeID || studio.loadingMessages) return
+    pinned.current = true
+    scrollToBottom()
+    const first = window.setTimeout(scrollToBottom, 80)
+    const second = window.setTimeout(scrollToBottom, 320)
+    return () => {
+      window.clearTimeout(first)
+      window.clearTimeout(second)
+    }
+  }, [studio.activeID, studio.loadingMessages, scrollToBottom])
+
+  // Follow new content only while the reader is already at the bottom.
   useEffect(() => {
     if (!pinned.current) return
-    bottom.current?.scrollIntoView({ block: "end" })
-  }, [studio.messages.length, studio.live?.id, studio.activeID])
+    scrollToBottom()
+  }, [studio.messages.length, studio.live?.id, scrollToBottom])
+
+  // Attachments and late layout grow the feed: keep the bottom pinned.
+  useEffect(() => {
+    const element = scroller.current
+    const inner = content.current
+    if (!element || !inner) return
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) element.scrollTop = element.scrollHeight
+    })
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [])
 
   const groups = useMemo(() => {
     const result: MessageInfo[][] = []
@@ -158,7 +197,11 @@ export function ChatsView({
 
   // Auto-read only fresh turns: switching sessions must not replay old history out loud.
   useEffect(() => {
-    if (!voiceAuto || !finished.current || studio.status !== "idle" || studio.live) return
+    if (studio.status === "busy" || studio.status === "retry") busyTurn.current = true
+  }, [studio.status])
+
+  useEffect(() => {
+    if (!voiceAuto || !busyTurn.current || studio.status !== "idle" || studio.live) return
     const message = [...studio.messages].reverse().find((entry) => entry.type === "assistant")
     if (!message || spokenTurn.current === message.id) return
     const text = (message.content ?? [])
@@ -167,7 +210,7 @@ export function ChatsView({
       .map((part) => part.text ?? "")
       .join("\n\n")
     if (!text) return
-    finished.current = false
+    busyTurn.current = false
     spokenTurn.current = message.id
     void voiceSpeak(text)
   }, [voiceAuto, voiceSpeak, studio.status, studio.messages, studio.live])
@@ -181,8 +224,24 @@ export function ChatsView({
     () => [...studio.activePermissions].sort((a, b) => (a.askAt ?? 0) - (b.askAt ?? 0)),
     [studio.activePermissions],
   )
+
+  // A question is urgent wherever it came from: show every pending form, not
+  // only the one that belongs to the open session.
+  const activeForms = studio.forms
   const now = useTicker(permissions.length > 0, 1000)
   const activeActivity = studio.activeID ? studio.activity[studio.activeID] : undefined
+
+  // A short spoken status at the start of a turn: what the agent is working on.
+  useEffect(() => {
+    if (!voiceAuto || !studio.activeID) return
+    if (studio.status !== "busy" && studio.status !== "retry") return
+    const what = activeActivity?.tool || activeActivity?.summary || ""
+    // One status line per turn, not one per tool call.
+    const key = `${studio.activeID}:${activeActivity?.started ?? ""}`
+    if (announced.current === key) return
+    announced.current = key
+    voice.announce(what ? t("Начинаю: {what}", { what }) : t("Начинаю работу"))
+  }, [voiceAuto, studio.activeID, studio.status, activeActivity, voice])
   const goal = studio.activeID ? studio.goals[studio.activeID] : undefined
   const goalSpent = goal
     ? Math.max(
@@ -241,6 +300,23 @@ export function ChatsView({
     setGoalOpen(true)
   }, [openGoalSignal])
 
+  // The overflow menu closes on a click outside or Escape, like any native menu.
+  useEffect(() => {
+    if (!moreOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false)
+    }
+    document.addEventListener("mousedown", onDown)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDown)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [moreOpen])
+
   const handleNew = useCallback(() => {
     void studio.createSession()
   }, [studio.createSession])
@@ -272,7 +348,7 @@ export function ChatsView({
 
       <div className="flex min-h-0 min-w-0 flex-1 gap-3">
       <section className="glass relative flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 gap-y-2 border-b border-line px-4 py-2.5">
           <label className="lg:hidden">
             <span className="sr-only">{t("Сессия")}</span>
             <select
@@ -293,11 +369,19 @@ export function ChatsView({
               <span className="truncate text-[13px] font-medium text-text">
                 {studio.activeSession?.title?.trim() || (studio.activeID ? t("Без названия") : t("Новый разговор"))}
               </span>
-              {busy && (
-                <span className="flex shrink-0 items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-accent">
-                  <span className="pulse-dot size-1 rounded-full bg-accent" />
+              {(busy || activeForms.length > 0) && (
+                <span
+                  className={`flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.12em] ${
+                    activeForms.length > 0
+                      ? "border-warn/35 bg-warn/10 text-warn"
+                      : "border-accent/30 bg-accent/10 text-accent"
+                  }`}
+                >
+                  <span className={`pulse-dot size-1 rounded-full ${activeForms.length > 0 ? "bg-warn" : "bg-accent"}`} />
                   <span className="truncate max-w-[160px]">
-                    {t(" работает")}{activeActivity?.tool ? ` · ${activeActivity.tool}` : ""}
+                    {activeForms.length > 0
+                      ? t("ждёт ответа")
+                      : `${t(" работает")}${activeActivity?.tool ? ` · ${activeActivity.tool}` : ""}`}
                   </span>
                 </span>
               )}
@@ -365,52 +449,73 @@ export function ChatsView({
             <span className="hidden sm:inline">{t("диф")}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setConsoleOpen((value) => !value)}
-            title={t("Консоль · Ctrl+`")}
-            aria-label={t("Консоль")}
-            aria-pressed={consoleOpen}
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
-              consoleOpen
-                ? "border-accent/35 bg-accent/10 text-accent hover:bg-accent/15"
-                : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
-            }`}
-          >
-            <Terminal size={13} />
-            <span className="hidden sm:inline">{t("консоль")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRunOpen(true)}
-            title={t("Мультизапуск")}
-            aria-label={t("Мультизапуск")}
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white/[0.03] px-2 text-[11px] text-muted transition-colors hover:border-white/25 hover:text-text"
-          >
-            <Columns3 size={13} />
-            <span className="hidden sm:inline">{t("прогон")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setGoalOpen(true)}
-            title={t("Цель сессии")}
-            aria-label={t("Цель сессии")}
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
-              goal
-                ? "border-accent/35 bg-accent/10 text-accent hover:bg-accent/15"
-                : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
-            }`}
-          >
-            <Target size={13} />
-            <span className="hidden sm:inline">{t("цель")}</span>
-          </button>
+          <div className="relative" ref={moreRef}>
+            <button
+              type="button"
+              onClick={() => setMoreOpen((value) => !value)}
+              title={t("Ещё")}
+              aria-label={t("Ещё")}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
+                moreOpen
+                  ? "border-accent/35 bg-accent/10 text-accent hover:bg-accent/15"
+                  : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
+              }`}
+            >
+              <MoreHorizontal size={13} />
+              <span className="hidden sm:inline">{t("ещё")}</span>
+            </button>
+            {moreOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-50 mt-1.5 w-44 overflow-hidden rounded-xl border border-line bg-[#12101a]/95 p-1 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setConsoleOpen((value) => !value)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Terminal size={13} className={consoleOpen ? "text-accent" : ""} />
+                  <span className="flex-1">{t("консоль")}</span>
+                  <span className="font-mono text-[10.5px] text-faint">Ctrl+`</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setRunOpen(true)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Columns3 size={13} />
+                  <span className="flex-1">{t("Мультизапуск")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setGoalOpen(true)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Target size={13} className={goal ? "text-accent" : ""} />
+                  <span className="flex-1">{t("Цель сессии")}</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {studio.activeID && contextLimit > 0 && contextUsed / contextLimit >= 0.8 && (
             <button
               type="button"
-              onClick={() => studio.activeID && void studio.compactSession(studio.activeID)}
+              onClick={() => setConfirmCompact(true)}
               title={t("Контекст заполнен на {n}% — сжать историю, чтобы ответы не обрезались", {
                 n: Math.round((contextUsed / contextLimit) * 100),
               })}
@@ -427,7 +532,7 @@ export function ChatsView({
             session={studio.activeSession}
             onRename={(title) => studio.activeID && void studio.renameSession(studio.activeID, title)}
             onFork={() => studio.activeID && void studio.forkSession(studio.activeID)}
-            onCompact={() => studio.activeID && void studio.compactSession(studio.activeID)}
+            onCompact={() => setConfirmCompact(true)}
             onExport={() => studio.activeSession && void studio.downloadExport(studio.activeSession.id, studio.activeSession.title)}
             onArchive={() => studio.activeID && void studio.archiveSession(studio.activeID)}
             onDelete={() => {
@@ -489,7 +594,7 @@ export function ChatsView({
                     <button
                       key={suggestion}
                       type="button"
-                      onClick={() => void studio.send(suggestion)}
+                      onClick={() => queueCompose(suggestion)}
                       className="rounded-full border border-line bg-white/[0.03] px-3 py-1.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
                     >
                       {suggestion}
@@ -512,7 +617,7 @@ export function ChatsView({
             </div>
           )}
 
-          <div className="w-full max-w-[74ch] space-y-6 pb-24">
+          <div ref={content} className="w-full space-y-6 pb-24">
             {groups.map((group, index) =>
               group[0].type === "assistant" ? (
                 <div key={group[0].id} style={offscreen(index)}>
@@ -520,17 +625,17 @@ export function ChatsView({
                 </div>
               ) : (
                 <div key={group[0].id} style={offscreen(index)}>
-                  <MessageItem message={group[0]} />
+                  <MessageItem message={group[0]} models={studio.models} />
                 </div>
               ),
             )}
             {studio.live && <LiveMessageView live={studio.live} />}
           </div>
-          <div ref={bottom} />
         </div>
 
         {permissions.length > 0 && (
-          <div className="space-y-2 border-t border-line/70 bg-warn/[0.04] px-4 py-3">
+          <div className="border-t border-line/70 bg-warn/[0.04] px-4 py-3">
+            <div className="w-full space-y-2">
             {permissions.map((request) => (
               <div key={request.id} className="rounded-xl border border-warn/30 bg-warn/[0.07] p-3">
                 <div className="flex items-start gap-2 text-[12px] text-warn">
@@ -547,15 +652,41 @@ export function ChatsView({
                 </div>
                 {request.message && <div className="mt-1.5 text-[11.5px] leading-relaxed text-text/75">{request.message}</div>}
                 {request.resources.length > 0 && (
-                  <ul className="mt-1.5 max-h-24 space-y-0.5 overflow-y-auto pr-1 font-mono text-[10.5px] leading-relaxed text-muted">
-                    {request.resources.map((resource) => (
-                      <li key={resource} className="break-all">
-                        {resource}
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="mt-2 rounded-lg border border-line/60 bg-black/20 px-2.5 py-2">
+                    <ul className="space-y-0.5 font-mono text-[11px] leading-relaxed text-text/80">
+                      {(expandedResources[request.id] ? request.resources : request.resources.slice(0, 4)).map((resource) => (
+                        <li key={resource} className="whitespace-pre-wrap break-all">
+                          {resource}
+                        </li>
+                      ))}
+                    </ul>
+                    {request.resources.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedResources((current) => ({ ...current, [request.id]: !current[request.id] }))
+                        }
+                        className="mt-1.5 font-mono text-[10.5px] text-warn/80 transition-colors hover:text-warn"
+                      >
+                        {expandedResources[request.id]
+                          ? t("Свернуть")
+                          : t("Показать всё ({n})", { n: request.resources.length })}
+                      </button>
+                    )}
+                  </div>
                 )}
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div
+                  className="mt-2.5 flex flex-wrap items-center gap-2"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault()
+                      void studio.replyPermission(request, "reject")
+                    } else if (event.key === "Enter" && event.target === event.currentTarget) {
+                      event.preventDefault()
+                      void studio.replyPermission(request, "once")
+                    }
+                  }}
+                >
                   <button
                     type="button"
                     onClick={() => void studio.replyPermission(request, "once")}
@@ -566,9 +697,10 @@ export function ChatsView({
                     type="button"
                     onClick={() => void studio.replyPermission(request, "always")}
                     aria-describedby={`perm-${request.id}-scope`}
+                    title={t("Больше не спрашивать про {tool} до конца сессии", { tool: request.action })}
                     className="h-8 rounded-lg border border-warn/40 px-3 text-[11.5px] text-warn transition-colors hover:bg-warn/10"
                   >
-                    {t(" Всегда для инструмента ")}</button>
+                    {t("Всегда для {tool}", { tool: request.action })}</button>
                   <button
                     type="button"
                     onClick={() => void studio.replyPermission(request, "reject")}
@@ -587,6 +719,7 @@ export function ChatsView({
                   >
                     {t("С причиной")}
                   </button>
+                  <span className="ml-auto font-mono text-[10.5px] text-faint">{t("Enter — разрешить · Esc — отклонить")}</span>
                 </div>
                 {rejecting?.id === request.id && (
                   <div className="mt-2 flex items-center gap-2">
@@ -622,7 +755,16 @@ export function ChatsView({
                 </p>
               </div>
             ))}
+            </div>
           </div>
+        )}
+
+        {activeForms.length > 0 && (
+          <FormPrompt
+            forms={activeForms}
+            onReply={(form, answer) => void studio.replyForm(form, answer)}
+            onCancel={(form) => void studio.cancelForm(form)}
+          />
         )}
 
         <div ref={composerRef}>
@@ -656,12 +798,24 @@ export function ChatsView({
             skills={studio.skills}
             directory={studio.directory}
             draftKey={studio.activeID}
-            onSend={(text, attachments) => void studio.send(text, attachments)}
+            onSend={(text, attachments) => studio.send(text, attachments)}
             onStop={() => void studio.stop()}
             disabled={offline}
           />
         </div>
       </section>
+
+      <ConfirmDialog
+        open={confirmCompact}
+        onClose={() => setConfirmCompact(false)}
+        onConfirm={() => studio.activeID && void studio.compactSession(studio.activeID)}
+        title={t("Сжать контекст?")}
+        hint={t(
+          "История сожмётся в сводку: ранние сообщения станут короче, детали потеряются. Сессия продолжится с того же места.",
+        )}
+        confirmLabel={t("Сжать")}
+        icon={<Minimize2 size={14} />}
+      />
 
       {splitSession && (
         <SecondaryPane

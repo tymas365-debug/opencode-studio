@@ -647,3 +647,9 @@ html[data-theme="newyear"] .aurora {
   outline-offset: 2px;
 }
 
+/* The composer is its own surface: a textarea ring inside a rounded shell looks
+   broken, so the shell carries the focus state instead. */
+#composer-input:focus-visible {
+  outline: none;
+}
+

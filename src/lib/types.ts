@@ -58,10 +58,27 @@ export interface AssistantPart {
 
 export interface MessageInfo {
   id: string
-  type: "user" | "assistant" | "system" | "synthetic" | "skill" | "shell" | "compaction" | "idle" | "agent-selected" | "model-selected" | "location-switched"
+  type:
+    | "user"
+    | "assistant"
+    | "system"
+    | "synthetic"
+    | "skill"
+    | "shell"
+    | "compaction"
+    | "idle"
+    | "agent-selected"
+    | "agent-switched"
+    | "model-selected"
+    | "model-switched"
+    | "location-switched"
   text?: string
+  files?: FileAttachment[]
+  skills?: { id?: string; name?: string }[]
+  metadata?: Record<string, unknown>
   time?: { created: number; firstToken?: number; streamed?: number; completed?: number }
   model?: ModelRef
+  previous?: ModelRef | string
   agent?: string
   content?: AssistantPart[]
   cost?: number
@@ -241,4 +258,70 @@ export interface Attachment {
   size?: number
   kind: "upload" | "project" | "skill"
   skill?: { id: string; name: string }
+}
+
+/** A file or image the person attached to a message. */
+export interface FileAttachment {
+  uri?: string
+  url?: string
+  /** Inline uploads arrive as base64 with a separate `mime`. */
+  data?: string
+  mime?: string
+  source?: unknown
+  name?: string
+  description?: string
+}
+
+export interface FormOption {
+  value: string
+  label: string
+  description?: string
+}
+
+interface FormFieldBase {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+}
+
+/** A question the agent asks mid-run; the answer goes back over the same session. */
+export type FormField =
+  | (FormFieldBase & {
+      type: "string"
+      format?: string
+      placeholder?: string
+      default?: string
+      options?: FormOption[]
+      custom?: boolean
+    })
+  | (FormFieldBase & { type: "number" | "integer"; default?: number; min?: number; max?: number })
+  | (FormFieldBase & { type: "boolean"; default?: boolean })
+  | (FormFieldBase & {
+      type: "multiselect"
+      options: FormOption[]
+      minItems?: number
+      maxItems?: number
+      custom?: boolean
+      default?: string[]
+    })
+  | (FormFieldBase & { type: "external"; url: string })
+
+export type FormValue = string | number | boolean | string[]
+export type FormAnswer = Record<string, FormValue>
+
+export interface FormAnswersCard {
+  title: string
+  items: { question: string; answer: string }[]
+  /** Which client answered: this studio or the original OpenCode app. */
+  source?: "studio" | "opencode"
+}
+
+export interface FormInfo {
+  id: string
+  sessionID: string
+  title: string
+  metadata?: Record<string, unknown>
+  fields: FormField[]
 }

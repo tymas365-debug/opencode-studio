@@ -18,7 +18,7 @@ import {
   Volume2,
 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
-import { baseName, shortenPath } from "../lib/format"
+import { shortenPath } from "../lib/format"
 import { local, windowStatus, type LocalState, type UpdateInfo, type VoiceStatus } from "../lib/local"
 import { getLang, plural, setLang, t } from "../lib/i18n"
 import { shortcut } from "../lib/keys"
@@ -44,7 +44,7 @@ const WINDOW_STATUS: Record<ReturnType<typeof windowStatus>, { text: string; ton
   absent: { text: t("приложение не запущено"), tone: "text-bad", dot: "bg-bad" },
 }
 
-export function SettingsView({ studio }: { studio: Studio }) {
+export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenGithub?: () => void }) {
   const [directory, setDirectory] = useState(studio.directory)
   const [saved, setSaved] = useState(false)
   const [machine, setMachine] = useState<LocalState | null>(null)
@@ -267,18 +267,20 @@ export function SettingsView({ studio }: { studio: Studio }) {
               {saved ? t("Сохранено") : t("Сохранить")}
             </button>
           </div>
-          <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-faint">
-            <span className="truncate" title={directory}>
+          <div className="mt-2 font-mono text-[11px] text-faint">
+            <span className="block truncate" title={directory}>
               {shortenPath(directory, 58)}
             </span>
-            <span>·</span>
-            <span className="shrink-0">{baseName(directory)}</span>
           </div>
+        </section>
 
-          <div className="my-4 hairline" />
-
+        <section className="glass mt-3 rounded-2xl p-5">
           <div className="eyebrow">{t("горячие клавиши")}</div>
           <div className="mt-2 space-y-1.5 font-mono text-[11px] text-muted">
+            <div className="flex justify-between">
+              <span className="text-faint">{t("разделы")}</span>
+              <span>Ctrl 1…9</span>
+            </div>
             <div className="flex justify-between">
               <span className="text-faint">{t("палитра")}</span>
               <span>{shortcut("K")}</span>
@@ -308,8 +310,8 @@ export function SettingsView({ studio }: { studio: Studio }) {
           <div className="min-w-0">
             <div className="eyebrow">{t("голос")}</div>
             <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
-              {t(" Всё встроено в приложение и работает без интернета: озвучка — ")}<span className="text-text/80">Piper</span>{" "}
-              {t(" с русским голосом, распознавание — ")}<span className="text-text/80">whisper.cpp</span>{t(". Ни Python, ни Node, ни ffmpeg, ни облака не нужны. ")}</p>
+              {t(" Озвучка — Gemini Live (нужен интернет), запасной локальный ")}<span className="text-text/80">Piper</span>
+              {t(". Распознавание речи — ")}<span className="text-text/80">whisper.cpp</span>{t(", работает офлайн. ")}</p>
           </div>
           <button
             type="button"
@@ -323,6 +325,52 @@ export function SettingsView({ studio }: { studio: Studio }) {
             {voice.speaking ? <Square size={10} fill="currentColor" /> : <Volume2 size={12} />}
             {voice.speaking ? t("Остановить") : t("Послушать голос")}
           </button>
+        </div>
+
+        <div className="mt-4 border-t border-line pt-3">
+          <div className="eyebrow">{t("Движок озвучки")}</div>
+          <div role="radiogroup" aria-label={t("Движок озвучки")} className="mt-2 grid gap-1.5 sm:grid-cols-3">
+            {(
+              [
+                {
+                  id: "live-fallback" as const,
+                  label: t("Gemini Live → Piper"),
+                  hint: t("Сначала Live, если облако недоступно — Piper"),
+                },
+                {
+                  id: "live" as const,
+                  label: "Gemini Live",
+                  hint: t("Только облако, нужен VPN/прокси"),
+                },
+                {
+                  id: "piper" as const,
+                  label: "Piper",
+                  hint: t("Локально, без интернета"),
+                },
+              ]
+            ).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={voice.engine === option.id}
+                onClick={() => voice.setEngine(option.id)}
+                className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                  voice.engine === option.id
+                    ? "border-accent/45 bg-accent/10"
+                    : "border-line bg-white/[0.03] hover:border-white/25"
+                }`}
+              >
+                <span className={`block text-[12px] ${voice.engine === option.id ? "text-accent" : "text-text"}`}>
+                  {option.label}
+                </span>
+                <span className="mt-0.5 block text-[10.5px] leading-snug text-faint">{option.hint}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+            {t("Gemini Live работает через интернет. В регионах с ограничениями (например, Россия) нужен включённый VPN или прокси, иначе озвучка уйдёт на Piper.")}
+          </p>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
@@ -623,7 +671,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
       <p className="mt-3 px-1 font-mono text-[11px] leading-relaxed text-faint">
         {t(" Локальный клиент к сервису OpenCode · интерфейс повторяет структуру дашборда из референса, но без заглушек: всё, что на экране, приходит из живого API. ")}</p>
 
-      <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
+      <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} onOpenGithub={onOpenGithub} />
     </div>
   )
 }
