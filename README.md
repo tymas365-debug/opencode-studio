@@ -19,6 +19,10 @@ Studio ничего не подменяет — она показывает ра
 
 ## Установка
 
+Готовый установщик: **[последний релиз](https://github.com/tymas365-debug/opencode-studio/releases/latest)**.
+
+Или соберите сами:
+
 ```bash
 npm install
 npm run dist      # release/OpenCode Studio Setup <версия>.exe
