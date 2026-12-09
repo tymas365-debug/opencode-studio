@@ -171,7 +171,7 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
   return (
     <div tabIndex={0} role="region" aria-label={t("Настройки")} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
       <div className="mb-3 flex items-center justify-end gap-2">
-        <span className="eyebrow">язык / language</span>
+        <span className="eyebrow">{t("язык / language")}</span>
         {(["ru", "en"] as const).map((code) => (
           <button
             key={code}

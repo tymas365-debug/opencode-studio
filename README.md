@@ -1,98 +1,101 @@
 # OpenCode Studio
 
-Удобное окно для [OpenCode](https://opencode.ai): чат с агентом, голос, вопросы с вариантами ответа и панель проекта в одном месте.
+A friendly desktop window for [OpenCode](https://opencode.ai): chat with the agent, voice, agent questions with choices, and a project panel — all in one place.
 
-Studio ничего не подменяет — она показывает работу настоящего OpenCode: сообщения, вызовы инструментов, токены, сессии и проверки приходят из локального сервиса.
+Studio does not replace OpenCode. It shows the real thing: messages, tool calls, tokens, sessions and checks come from your local OpenCode service.
 
-## Что умеет
+![Chat](docs/screenshots/chat.png)
 
-- **Чат со стримингом** — текст, размышления модели, вызовы инструментов. Соседние ответы одного хода собираются в один блок.
-- **Вопросы агента** — когда модель спрашивает, появляется карточка с вариантами (один/несколько, да/нет, свободный ответ). Ответ уходит прямо в сессию.
-- **Вложения** — картинки и файлы видны в сообщении; картинка открывается на весь экран, листается стрелками.
-- **Сессии** — поиск по названию, вся история (не только последние 50), автопрокрутка к свежему сообщению при открытии и переключении.
-- **Модели и скиллы** — каталог моделей с ценами и контекстом, подключение скилла к следующему сообщению.
-- **Расход** — токены, кэш и стоимость по сессиям.
-- **Голос** — озвучка ответов и голосовой ввод (подробнее ниже).
-- **GitHub** — репозиторий, ветка, пул-реквесты и проверки через `gh`. Живёт в админ-панели.
-- **Инструменты** — цель сессии, мультизапуск на нескольких моделях, две сессии рядом, консоль, ревью диффов, фоновые задачи.
-- **Темы и предпросмотр** — палитры оформления и локальная страница рядом с чатом.
+## What it does
 
-## Установка
+- **Streaming chat** — text, model reasoning and tool calls. Neighbouring answers of one turn are grouped into a single block.
+- **Agent questions** — when the model asks, a card appears with choices (single/multiple, yes/no, free text). The answer goes straight back into the session.
+- **Attachments** — images and files are shown in the message; an image opens full screen and pages through with the arrow keys.
+- **Sessions** — search by title, the whole history (not just the last 50), and auto-scroll to the newest message when you open or switch a chat.
+- **Models and skills** — model catalogue with prices and context; attach a skill to the next message in one click.
+- **Usage** — tokens, cache and cost per session.
+- **Voice** — read answers aloud and dictate (details below).
+- **GitHub** — repository, branch, pull requests and checks through `gh`. Lives in the admin panel.
+- **Tools** — session goal, multi-run across models, two sessions side by side, console, diff review, background jobs.
+- **Themes and preview** — colour palettes and a local page next to the chat.
 
-Готовый установщик: **[последний релиз](https://github.com/tymas365-debug/opencode-studio/releases/latest)**.
+![Models](docs/screenshots/models.png)
 
-Или соберите сами:
+## Install
+
+Grab the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)**.
+
+Or build it yourself:
 
 ```bash
 npm install
-npm run dist      # release/OpenCode Studio Setup <версия>.exe
+npm run dist      # release/OpenCode Studio Setup <version>.exe
 ```
 
-Установщик ставится без прав администратора в `%LOCALAPPDATA%\Programs\OpenCode Studio`, создаёт ярлыки и деинсталлятор. Внутри уже есть голосовые компоненты — Python, Node и ffmpeg не нужны.
+The installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`. Voice components are bundled: no Python, Node or ffmpeg required.
 
-Для разработки:
+For development:
 
 ```bash
 npm run dev       # http://localhost:5273
 ```
 
-Для проверки обычной сборкой:
+You need a working **OpenCode** installation — it is the only external dependency. Studio finds its CLI and starts the background service when needed.
 
-```bash
-npm run build
-npm start
-```
+## Voice
 
-Нужен установленный и запущенный **OpenCode** — это единственная внешняя зависимость. Studio сама находит его CLI и при необходимости поднимает фоновый сервис.
+Pick the engine in **Settings → Voice**:
 
-## Голос
-
-Озвучка настраивается в **Настройки → Голос**, там же выбор движка:
-
-| Движок | Что делает |
+| Engine | What it does |
 |---|---|
-| **Gemini Live → Piper** | Сначала облачный голос; если сети/прокси нет — локальный Piper |
-| **Gemini Live** | Только облачный голос; при недоступности покажет ошибку |
-| **Piper** | Только локально, интернет не нужен |
+| **Gemini Live → Piper** | Cloud voice first; local Piper when the network or proxy is unavailable |
+| **Gemini Live** | Cloud only; shows an error when it cannot connect |
+| **Piper** | Local only, works offline |
 
-- **Автоозвучка** — читает каждый готовый ответ. Дополнительно в начале работы звучит короткая фраза «Начинаю: …».
-- **Диктовка** — `Ctrl+Shift+M`, распознавание идёт локально через whisper.cpp.
-- **Gemini Live** читает текст дословно и не расходует квоту Gemini TTS. Ему нужен интернет; в регионах с ограничениями — включённый VPN или прокси, иначе озвучка автоматически уйдёт на Piper.
+- **Read every answer aloud** — reads each finished answer. A short "Starting: …" line is spoken at the beginning of a turn.
+- **Dictation** — `Ctrl+Shift+M`, recognised locally with whisper.cpp.
+- **Gemini Live** reads text verbatim and does not spend the Gemini TTS quota. It needs the internet; in restricted regions turn on a VPN or proxy, otherwise the voice falls back to Piper.
+
+![Voice](docs/screenshots/voice.png)
 
 ## GitHub
 
-1. Установите [GitHub CLI](https://cli.github.com/) и войдите: `gh auth login`.
-2. Откройте **Настройки → admin (PIN) → «Открыть GitHub»**.
-3. В поле «Папка репозитория» укажите путь к git-проекту — подтянутся ветка, PR и проверки.
+1. Install [GitHub CLI](https://cli.github.com/) and sign in: `gh auth login`.
+2. Open **Settings → admin (PIN) → "Open GitHub"**.
+3. Set "Repository folder" to your git project — branch, PRs and checks load automatically.
 
-Упавшие проверки можно отправить агенту одной кнопкой. Токен хранится в `gh`, приложение его не читает.
+Failing checks can be sent to the agent with one click. The token stays in `gh`; the app never reads it.
 
-## Горячие клавиши
+## Shortcuts
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `Ctrl+K` | Палитра команд |
-| `Ctrl+1…9` | Переход между разделами |
-| `Ctrl+`` ` | Консоль |
-| `Ctrl+Shift+L` | Озвучить последний ответ |
-| `Ctrl+Shift+M` | Голосовой ввод |
-| `Enter` / `Shift+Enter` | Отправить / новая строка |
+| `Ctrl+K` | Command palette |
+| `Ctrl+1…9` | Jump between sections |
+| `Ctrl+`` ` | Console |
+| `Ctrl+Shift+L` | Read the last answer aloud |
+| `Ctrl+Shift+M` | Voice input |
+| `Enter` / `Shift+Enter` | Send / new line |
 
-## Тесты и сборка
+## Tests and build
 
 ```bash
-npm test          # сборка + 38 end-to-end тестов Playwright
-npm run build     # только сборка
-npx oxlint        # линтер
+npm test          # build + 38 Playwright end-to-end tests
+npm run build     # build only
+npx oxlint        # linter
 ```
 
-## Ограничения
+## Limitations
 
-- Вложения больше **20 МБ** OpenCode не принимает. Большой файл проще дать агенту путём в сообщении.
-- Сборка и установщик рассчитаны на **Windows**.
-- Gemini Live требует интернет и, в ограниченных регионах, VPN/прокси.
-- Установщик без подписи: SmartScreen может предупредить — «Подробнее» → «Выполнить всё равно».
+- OpenCode rejects attachments larger than **20 MB**; give the agent a path for big files.
+- The build and installer target **Windows**.
+- Gemini Live needs the internet and, in restricted regions, a VPN or proxy.
+- The installer is unsigned, so SmartScreen may warn: "More info" → "Run anyway".
 
-## Лицензия
+## Русская версия
 
-См. [LICENSE](LICENSE).
+Русское описание — в [README.ru.md](README.ru.md).
+
+## License
+
+See [LICENSE](LICENSE).
