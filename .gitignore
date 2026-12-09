@@ -32,3 +32,7 @@ blob-report
 *.njsproj
 *.sln
 *.sw?
+
+# Local session handoffs are personal and never ship
+HANDOFF*.md
+SESSION-HANDOFF*.md
