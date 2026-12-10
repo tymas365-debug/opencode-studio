@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenCode Studio — удобное окно для OpenCode</title>
+    <meta
+      name="description"
+      content="Окно для OpenCode: озвучка ответов, вопросы агента карточками с выбором, поиск по всей истории сессий, чат со стримингом, картинки и проверки GitHub."
+    />
+    <link rel="icon" href="https://raw.githubusercontent.com/tymas365-debug/opencode-studio/master/public/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0910;
+        --panel: #14111c;
+        --line: #2a2436;
+        --text: #f4f1f8;
+        --muted: #a49bb5;
+        --accent: #ff3d6e;
+        --accent-soft: #ff8a5c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: radial-gradient(1200px 700px at 80% -10%, #39172a 0%, transparent 60%),
+          radial-gradient(900px 600px at 0% 10%, #1b1a3a 0%, transparent 55%), var(--bg);
+        color: var(--text);
+        font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      a { color: inherit; }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+      header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.02em; }
+      .logo {
+        width: 34px; height: 34px; border-radius: 10px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-soft));
+        display: grid; place-items: center; color: #1a0710; font-weight: 800;
+      }
+      nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 14px; }
+      nav a:hover { color: var(--text); }
+      .hero { padding: 64px 0 40px; text-align: center; }
+      .hero h1 { font-size: clamp(32px, 5vw, 56px); line-height: 1.08; margin: 0 0 16px; letter-spacing: -0.03em; }
+      .hero p { color: var(--muted); font-size: 18px; max-width: 640px; margin: 0 auto 28px; }
+      .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+      .btn {
+        display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px;
+        text-decoration: none; font-weight: 600; font-size: 15px;
+      }
+      .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-soft)); color: #1a0710; }
+      .btn-ghost { border: 1px solid var(--line); color: var(--text); background: rgba(255,255,255,0.03); }
+      .note { color: var(--muted); font-size: 13px; margin-top: 14px; }
+      .shot { margin: 36px auto 0; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: 0 40px 90px -40px #000; }
+      .shot img { display: block; width: 100%; }
+      section { padding: 54px 0; }
+      h2 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 22px; }
+      .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+      .card h3 { margin: 0 0 6px; font-size: 15px; }
+      .card p { margin: 0; color: var(--muted); font-size: 14px; }
+      .split { display: grid; gap: 24px; grid-template-columns: 1fr 1fr; align-items: center; }
+      .split img { width: 100%; border-radius: 14px; border: 1px solid var(--line); }
+      code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+      .list { color: var(--muted); font-size: 14px; padding-left: 18px; }
+      footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="brand">
+          <span class="logo">&gt;_</span>
+          OpenCode Studio
+        </div>
+        <nav>
+          <a href="#features">Возможности</a>
+          <a href="#voice">Голос</a>
+          <a href="#install">Установка</a>
+          <a href="https://github.com/tymas365-debug/opencode-studio">GitHub</a>
+          <a href="./index.html">EN</a>
+        </nav>
+      </header>
+
+      <div class="hero">
+        <h1>Слышьте агента.<br />Отвечайте, не набирая текст.</h1>
+        <p>
+          Окно для OpenCode, которое читает ответы вслух, превращает вопросы агента
+          в карточки с вариантами и ищет по всей истории сессий. Чат со стримингом,
+          вызовы инструментов, токены и проверки GitHub тоже на месте — всё из вашего
+          локального OpenCode, ничего не уходит наружу.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/tymas365-debug/opencode-studio/releases/latest">
+            Скачать для Windows
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/tymas365-debug/opencode-studio">Открыть на GitHub</a>
+        </div>
+        <p class="note">Бесплатно и с открытым кодом · MIT · установщик для Windows · нужен установленный OpenCode</p>
+        <div class="shot">
+          <img src="screenshots/demo.gif" alt="OpenCode Studio: чат, модели и голос" />
+        </div>
+      </div>
+
+      <section id="features">
+        <h2>Что умеет</h2>
+        <div class="grid">
+          <div class="card"><h3>Чат со стримингом</h3><p>Текст, размышления модели и вызовы инструментов одним потоком. Один ответ — один блок, а не пять карточек.</p></div>
+          <div class="card"><h3>Вопросы агента</h3><p>Когда модель спрашивает, вы выбираете из вариантов вместо сочинения текста. Ответ сразу уходит в сессию.</p></div>
+          <div class="card"><h3>Вся история сессий</h3><p>Поиск по названию, загрузка всех сессий (не только последних пятидесяти) и переход к свежему сообщению.</p></div>
+          <div class="card"><h3>Картинки и файлы</h3><p>Вложения видны в сообщении; картинка открывается на весь экран и листается стрелками.</p></div>
+          <div class="card"><h3>Проверки GitHub</h3><p>Репозиторий, ветка, пул-реквесты и упавшие проверки — ошибку можно отправить агенту одной кнопкой.</p></div>
+          <div class="card"><h3>Модели и стоимость</h3><p>Каталог моделей с контекстом и ценами, токены и кэш по каждой сессии.</p></div>
+        </div>
+      </section>
+
+      <section id="voice">
+        <div class="split">
+          <div>
+            <h2>Голос в обе стороны</h2>
+            <p class="card" style="margin-bottom:14px">
+              Ответы вслух через <b>Gemini Live</b>, когда есть интернет, или через
+              встроенный <b>Piper</b> — полностью офлайн. Диктовка работает локально
+              на whisper.cpp. Движок — это настройка, а не пересборка.
+            </p>
+            <ul class="list">
+              <li>Gemini Live → запасной Piper</li>
+              <li>Только Gemini Live</li>
+              <li>Только Piper, без интернета</li>
+              <li><code>Ctrl+Shift+L</code> озвучить · <code>Ctrl+Shift+M</code> диктовка</li>
+            </ul>
+          </div>
+          <img src="screenshots/voice.png" alt="Настройки голосового движка" />
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Установка</h2>
+        <div class="split">
+          <div>
+            <p>
+              1. Скачайте установщик из последнего релиза.<br />
+              2. Запустите его — права администратора не нужны.<br />
+              3. Если OpenCode ещё не стоит: <a href="https://opencode.ai">opencode.ai</a>.
+            </p>
+            <p class="note">
+              Установщик без подписи, поэтому SmartScreen может предупредить: «Подробнее» → «Выполнить всё равно».
+            </p>
+            <p><a class="btn btn-primary" href="https://github.com/tymas365-debug/opencode-studio/releases/latest">Получить установщик</a></p>
+          </div>
+          <img src="screenshots/models.png" alt="Каталог моделей" />
+        </div>
+      </section>
+
+      <footer>
+        <span>OpenCode Studio · MIT</span>
+        <span>
+          <a href="https://github.com/tymas365-debug/opencode-studio">GitHub</a> ·
+          <a href="https://github.com/tymas365-debug/opencode-studio/releases/latest">Релизы</a>
+        </span>
+      </footer>
+    </div>
+  </body>
+</html>
