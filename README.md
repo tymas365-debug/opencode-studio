@@ -10,7 +10,7 @@ A friendly desktop window for [OpenCode](https://opencode.ai): chat with the age
 
 Studio does not replace OpenCode. It shows the real thing: messages, tool calls, tokens, sessions and checks come from your local OpenCode service.
 
-![Chat](docs/screenshots/chat.png)
+![OpenCode Studio in action](docs/screenshots/demo.gif)
 
 ## What it does
 
