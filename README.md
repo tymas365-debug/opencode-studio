@@ -38,6 +38,12 @@ Studio does not replace OpenCode, does not change your configuration, and can ru
 - **Tools** — session goal, multi-run across models, two sessions side by side, console, diff review, background jobs.
 - **Isolated runs** — in a multi-run every model works in its own copy of the project, so the models cannot overwrite each other's changes.
 - **Themes and preview** — colour palettes and a local page next to the chat.
+- **Rating and feedback** — five stars, a field for what should improve, and a prefilled GitHub issue. Nothing is sent on its own: the studio still has no telemetry.
+- **Updates** — the current version, a channel check, and a folded "what changed" list that ships with the app and needs no network.
+- **Notepad** — a small window over the studio: drag it, resize it, pin it in place, or pop it out into a separate window above every program.
+- **Files** — the whole project: folders, reading files, searching names and contents, and one button to send a file to the chat.
+- **MCP and plugins** — what the agent can call: servers with their connection status and the installed plugins.
+- **Checks and schedule** — the project's npm scripts in one click, a failed run sent to the agent, and recurring tasks on a timer.
 
 ![Models](docs/screenshots/models.png)
 
@@ -125,7 +131,7 @@ Failing checks can be sent to the agent with one click. The token stays in `gh`;
 ## Tests and build
 
 ```bash
-npm test          # build + 62 Playwright end-to-end tests
+npm test          # build + 87 Playwright end-to-end tests
 npm run build     # build only
 npx oxlint        # linter
 ```
@@ -137,6 +143,15 @@ npx oxlint        # linter
 - Studio was checked up to **OpenCode 2.5**: on a newer version some features may lag. **Settings → compatibility** shows what your service actually answers, with a re-check button. When something breaks, the same screen lists the last API errors and has **Copy the report**: one text block with versions and paths, no passwords.
 - Gemini Live needs the internet and, in restricted regions, a VPN or proxy.
 - The installer is unsigned, so SmartScreen may warn: "More info" → "Run anyway".
+
+## If this saved you some scrolling
+
+Then it is already doing its job. Two things help a spare-time project more than you would expect:
+
+- **A star on GitHub.** It is not vanity: curated lists only accept projects that already have stars, so one click opens doors that a thousand words cannot.
+- **A link to someone who lives in a terminal.** One person with the same annoyance is worth more than ten upvotes.
+
+If something is broken, tell me in [issues](https://github.com/tymas365-debug/opencode-studio/issues) - a specific complaint is more useful than a kind word.
 
 ## Русская версия
 
