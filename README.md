@@ -21,10 +21,12 @@ Already using the official OpenCode desktop app? Studio is not a competitor to i
 - **Attachments** — images and files are shown in the message; an image opens full screen and pages through with the arrow keys.
 - **Sessions** — search by title, the whole history (not just the last 50), and auto-scroll to the newest message when you open or switch a chat.
 - **Models and skills** — model catalogue with prices and context; attach a skill to the next message in one click.
+- **Machine** — video memory, Ollama models loaded and on disk, and how fast each model actually answers your own tasks.
 - **Usage** — tokens, cache and cost per session.
 - **Voice** — read answers aloud and dictate (details below).
-- **GitHub** — repository, branch, pull requests and checks through `gh`. Lives in the admin panel.
+- **GitHub** — repository, branch, pull requests and checks through `gh`. A section of its own, no PIN.
 - **Tools** — session goal, multi-run across models, two sessions side by side, console, diff review, background jobs.
+- **Isolated runs** — in a multi-run every model works in its own copy of the project, so the models cannot overwrite each other's changes.
 - **Themes and preview** — colour palettes and a local page next to the chat.
 
 ![Models](docs/screenshots/models.png)
@@ -61,15 +63,40 @@ Pick the engine in **Settings → Voice**:
 | **Piper** | Local only, works offline |
 
 - **Read every answer aloud** — reads each finished answer. A short "Starting: …" line is spoken at the beginning of a turn.
-- **Dictation** — `Ctrl+Shift+M`, recognised locally with whisper.cpp.
+- **Gist only** — the default: about 600 characters without code, tables or links, ending with "the rest is on screen". Turn it off to hear the whole answer.
+- **Dictation** — `Ctrl+Shift+M` in the window or `Ctrl+Alt+Space` from any app: the shell registers the key and brings the window forward. One press starts recording, the next stops it and inserts the text.
+- **Typing wins** — a keystroke in any input stops the reading instead of talking over you.
 - **Gemini Live** reads text verbatim and does not spend the Gemini TTS quota. It needs the internet; in restricted regions turn on a VPN or proxy, otherwise the voice falls back to Piper.
 
 ![Voice](docs/screenshots/voice.png)
 
+## Run copies
+
+A multi-run sends one task to two or three sessions. So that the models do not write into the same folder, each one gets its own copy of the project:
+
+- a git project with a clean tree → `git worktree`: cheap, and diffs keep working;
+- uncommitted changes present → the same worktree plus a snapshot of those changes and of the new files, so the agent sees them;
+- a project without git (or without commits) → a full copy of the folder, `.git` included, otherwise the diff view of that session would be empty.
+
+Copies live in `%LOCALAPPDATA%\opencode-studio\runs` (override with `STUDIO_RUNS_DIR`). `node_modules` is not copied: it is linked, so a run does not need a fresh install.
+
+A copy is where the agent's work lives, so it is never deleted on its own. To remove one use the button in the run panel (it asks first); copies older than a day are offered for removal at startup. The “each model gets its own copy” switch sits in the multi-run dialog.
+
+## Machine
+
+The Machine section shows what is happening to video memory and which models are actually fast on this computer.
+
+- **Video memory** — used and total per NVIDIA card, plus temperature and load, from `nvidia-smi`.
+- **In memory now** — what Ollama holds right now, with “unload” and “unload all”. The files stay on disk.
+- **Installed locally** — models on disk with size, parameter count and quantization. Anything bigger than video memory is marked “will not fit”.
+- **Speed** — tokens per second from replies **already produced**: first token to last, median across replies. Not a benchmark: the numbers come from your tasks on your machine.
+
+Speed is computed from recent sessions and cached for three minutes, so the screen opens immediately.
+
 ## GitHub
 
 1. Install [GitHub CLI](https://cli.github.com/) and sign in: `gh auth login`.
-2. Open **Settings → admin (PIN) → "Open GitHub"**.
+2. Open the **GitHub** section in the rail (Ctrl+7).
 3. Set "Repository folder" to your git project — branch, PRs and checks load automatically.
 
 Failing checks can be sent to the agent with one click. The token stays in `gh`; the app never reads it.
@@ -79,16 +106,16 @@ Failing checks can be sent to the agent with one click. The token stays in `gh`;
 | Keys | Action |
 |---|---|
 | `Ctrl+K` | Command palette |
-| `Ctrl+1…9` | Jump between sections |
+| `Ctrl+1…9`, `Ctrl+,` | Jump between sections |
 | `Ctrl+`` ` | Console |
 | `Ctrl+Shift+L` | Read the last answer aloud |
-| `Ctrl+Shift+M` | Voice input |
+| `Ctrl+Shift+M`, `Ctrl+Alt+Space` | Voice input (the second works from any window) |
 | `Enter` / `Shift+Enter` | Send / new line |
 
 ## Tests and build
 
 ```bash
-npm test          # build + 38 Playwright end-to-end tests
+npm test          # build + 62 Playwright end-to-end tests
 npm run build     # build only
 npx oxlint        # linter
 ```
@@ -97,6 +124,7 @@ npx oxlint        # linter
 
 - OpenCode rejects attachments larger than **20 MB**; give the agent a path for big files.
 - The build and installer target **Windows**.
+- Studio was checked up to **OpenCode 2.5**: on a newer version some features may lag. **Settings → compatibility** shows what your service actually answers, with a re-check button. When something breaks, the same screen lists the last API errors and has **Copy the report**: one text block with versions and paths, no passwords.
 - Gemini Live needs the internet and, in restricted regions, a VPN or proxy.
 - The installer is unsigned, so SmartScreen may warn: "More info" → "Run anyway".
 

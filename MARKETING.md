@@ -17,7 +17,7 @@ What's inside:
 - voice: cloud Gemini Live or fully local Piper
 - GitHub PRs and checks in one place
 
-It does not replace OpenCode — it talks to your local service. Windows installer, MIT, 38 e2e tests.
+It does not replace OpenCode — it talks to your local service. Windows installer, MIT, 62 e2e tests.
 
 Repo: https://github.com/tymas365-debug/opencode-studio
 
@@ -45,7 +45,7 @@ I use OpenCode every day and missed a real window for it: history, images, voice
 
 Highlights: streaming chat with tool/reasoning pills, agent questions rendered as choice cards, full session history with search, full-screen image viewer, voice answers via Gemini Live with a local Piper fallback, GitHub panel behind an admin PIN.
 
-The installer is Windows-only for now, unsigned, MIT. 38 Playwright tests cover the UI.
+The installer is Windows-only for now, unsigned, MIT. 62 Playwright tests cover the UI.
 
 Code and screenshots: https://github.com/tymas365-debug/opencode-studio
 
