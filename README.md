@@ -1,5 +1,11 @@
 # OpenCode Studio
 
+[![Release](https://img.shields.io/github/v/release/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tymas365-debug/opencode-studio/total)](https://github.com/tymas365-debug/opencode-studio/releases)
+[![Stars](https://img.shields.io/github/stars/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio)
+[![Website](https://img.shields.io/badge/website-online-ff3d6e)](https://tymas365-debug.github.io/opencode-studio/)
+[![License](https://img.shields.io/github/license/tymas365-debug/opencode-studio)](LICENSE)
+
 A friendly desktop window for [OpenCode](https://opencode.ai): chat with the agent, voice, agent questions with choices, and a project panel — all in one place.
 
 Studio does not replace OpenCode. It shows the real thing: messages, tool calls, tokens, sessions and checks come from your local OpenCode service.

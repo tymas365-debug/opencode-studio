@@ -1,5 +1,9 @@
 # OpenCode Studio
 
+[![Release](https://img.shields.io/github/v/release/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tymas365-debug/opencode-studio/total)](https://github.com/tymas365-debug/opencode-studio/releases)
+[![Website](https://img.shields.io/badge/website-online-ff3d6e)](https://tymas365-debug.github.io/opencode-studio/)
+
 Удобное окно для [OpenCode](https://opencode.ai): чат с агентом, голос, вопросы с вариантами ответа и панель проекта в одном месте.
 
 Studio ничего не подменяет — она показывает работу настоящего OpenCode: сообщения, вызовы инструментов, токены, сессии и проверки приходят из локального сервиса.

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenCode Studio — a friendly desktop client for OpenCode</title>
+    <meta
+      name="description"
+      content="A desktop client for OpenCode: streaming chat, agent questions with choices, session search, image viewer, voice and GitHub checks."
+    />
+    <link rel="icon" href="https://raw.githubusercontent.com/tymas365-debug/opencode-studio/master/public/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0910;
+        --panel: #14111c;
+        --line: #2a2436;
+        --text: #f4f1f8;
+        --muted: #a49bb5;
+        --accent: #ff3d6e;
+        --accent-soft: #ff8a5c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: radial-gradient(1200px 700px at 80% -10%, #39172a 0%, transparent 60%),
+          radial-gradient(900px 600px at 0% 10%, #1b1a3a 0%, transparent 55%), var(--bg);
+        color: var(--text);
+        font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      a { color: inherit; }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+      header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.02em; }
+      .logo {
+        width: 34px; height: 34px; border-radius: 10px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-soft));
+        display: grid; place-items: center; color: #1a0710; font-weight: 800;
+      }
+      nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 14px; }
+      nav a:hover { color: var(--text); }
+      .hero { padding: 64px 0 40px; text-align: center; }
+      .hero h1 { font-size: clamp(32px, 5vw, 56px); line-height: 1.08; margin: 0 0 16px; letter-spacing: -0.03em; }
+      .hero p { color: var(--muted); font-size: 18px; max-width: 640px; margin: 0 auto 28px; }
+      .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+      .btn {
+        display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px;
+        text-decoration: none; font-weight: 600; font-size: 15px;
+      }
+      .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-soft)); color: #1a0710; }
+      .btn-ghost { border: 1px solid var(--line); color: var(--text); background: rgba(255,255,255,0.03); }
+      .note { color: var(--muted); font-size: 13px; margin-top: 14px; }
+      .shot { margin: 36px auto 0; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: 0 40px 90px -40px #000; }
+      .shot img { display: block; width: 100%; }
+      section { padding: 54px 0; }
+      h2 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 22px; }
+      .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+      .card h3 { margin: 0 0 6px; font-size: 15px; }
+      .card p { margin: 0; color: var(--muted); font-size: 14px; }
+      .split { display: grid; gap: 24px; grid-template-columns: 1fr 1fr; align-items: center; }
+      .split img { width: 100%; border-radius: 14px; border: 1px solid var(--line); }
+      code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+      .list { color: var(--muted); font-size: 14px; padding-left: 18px; }
+      footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="brand">
+          <span class="logo">&gt;_</span>
+          OpenCode Studio
+        </div>
+        <nav>
+          <a href="#features">Features</a>
+          <a href="#voice">Voice</a>
+          <a href="#install">Install</a>
+          <a href="https://github.com/tymas365-debug/opencode-studio">GitHub</a>
+        </nav>
+      </header>
+
+      <div class="hero">
+        <h1>A friendly desktop window<br />for your OpenCode agent</h1>
+        <p>
+          Streaming chat, agent questions with choices, full session history, images,
+          voice and pull-request checks — in one clean window. It talks to your local
+          OpenCode service; nothing leaves your machine.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/tymas365-debug/opencode-studio/releases/latest">
+            Download for Windows
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/tymas365-debug/opencode-studio">View on GitHub</a>
+        </div>
+        <p class="note">Free and open source · MIT · Windows installer · Needs OpenCode installed</p>
+        <div class="shot">
+          <img src="screenshots/chat.png" alt="OpenCode Studio chat" />
+        </div>
+      </div>
+
+      <section id="features">
+        <h2>What it does</h2>
+        <div class="grid">
+          <div class="card"><h3>Streaming chat</h3><p>Text, reasoning and tool calls in one flow. One answer is one block, not five cards.</p></div>
+          <div class="card"><h3>Agent questions</h3><p>When the model asks, you pick from options instead of writing prose. The answer goes back to the session.</p></div>
+          <div class="card"><h3>Full session history</h3><p>Search by title, load every session (not just the last 50), and land on the newest message.</p></div>
+          <div class="card"><h3>Images and files</h3><p>Attachments show up in the message; images open full screen and page with arrow keys.</p></div>
+          <div class="card"><h3>GitHub checks</h3><p>Repository, branch, pull requests and failing checks — send the failure to the agent in one click.</p></div>
+          <div class="card"><h3>Models and cost</h3><p>Model catalogue with context and prices, tokens and cache per session.</p></div>
+        </div>
+      </section>
+
+      <section id="voice">
+        <div class="split">
+          <div>
+            <h2>Voice that works both ways</h2>
+            <p class="card" style="margin-bottom:14px">
+              Read answers aloud with <b>Gemini Live</b> when online, or switch to the bundled
+              <b>Piper</b> voice and stay offline. Dictation runs locally with whisper.cpp.
+              The engine is a setting, not a rebuild.
+            </p>
+            <ul class="list">
+              <li>Gemini Live → Piper fallback</li>
+              <li>Gemini Live only</li>
+              <li>Piper only, no internet</li>
+              <li><code>Ctrl+Shift+L</code> read aloud · <code>Ctrl+Shift+M</code> dictation</li>
+            </ul>
+          </div>
+          <img src="screenshots/voice.png" alt="Voice engine settings" />
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Install</h2>
+        <div class="split">
+          <div>
+            <p>
+              1. Download the installer from the latest release.<br />
+              2. Run it — no administrator rights needed.<br />
+              3. Install OpenCode if you have not yet: <a href="https://opencode.ai">opencode.ai</a>.
+            </p>
+            <p class="note">
+              The installer is unsigned, so SmartScreen may warn: “More info” → “Run anyway”.
+            </p>
+            <p><a class="btn btn-primary" href="https://github.com/tymas365-debug/opencode-studio/releases/latest">Get the installer</a></p>
+          </div>
+          <img src="screenshots/models.png" alt="Model catalogue" />
+        </div>
+      </section>
+
+      <footer>
+        <span>OpenCode Studio · MIT</span>
+        <span>
+          <a href="https://github.com/tymas365-debug/opencode-studio">GitHub</a> ·
+          <a href="https://github.com/tymas365-debug/opencode-studio/releases/latest">Releases</a>
+        </span>
+      </footer>
+    </div>
+  </body>
+</html>
