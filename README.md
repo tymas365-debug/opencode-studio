@@ -14,6 +14,16 @@ Already using the official OpenCode desktop app? Studio is not a competitor to i
 
 ![OpenCode Studio in action](docs/screenshots/demo.gif)
 
+## Why a separate window
+
+Both Studio and the official OpenCode desktop show the same local sessions. Studio exists because three things kept slowing me down in a terminal:
+
+- **Listening.** Answers are spoken (Gemini Live, with a local Piper fallback when the network is down), and you can dictate instead of typing.
+- **Answering.** When the agent asks something, it arrives as a card with real choices - single, multiple, yes/no, free text - and your pick goes straight back into the session.
+- **Finding.** Search covers the whole session history, not just the recent titles.
+
+Studio does not replace OpenCode, does not change your configuration, and can run next to the official desktop app. If you never feel the three pains above, the TUI is fine - it genuinely is.
+
 ## What it does
 
 - **Streaming chat** — text, model reasoning and tool calls. Neighbouring answers of one turn are grouped into a single block.
