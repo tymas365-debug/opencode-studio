@@ -6,7 +6,7 @@
 [![Website](https://img.shields.io/badge/website-online-ff3d6e)](https://tymas365-debug.github.io/opencode-studio/)
 [![License](https://img.shields.io/github/license/tymas365-debug/opencode-studio)](LICENSE)
 
-**Hear your agent's answers, answer its questions in one click, and find any conversation again.** OpenCode Studio is a desktop window for [OpenCode](https://opencode.ai) built around the three things a terminal does badly: listening, asking, and remembering.
+**Hear your agent's answers, answer its questions in one click, and find any conversation again.** OpenCode Studio is a desktop GUI client for [OpenCode](https://opencode.ai) - a normal window built around the three things a terminal does badly: listening, asking, and remembering.
 
 Studio does not replace OpenCode. It shows the real thing: messages, tool calls, tokens, sessions and checks come from your local OpenCode service.
 

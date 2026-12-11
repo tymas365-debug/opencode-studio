@@ -3,6 +3,21 @@
   "private": true,
   "version": "1.5.6",
   "type": "module",
+  "description": "Desktop GUI client for the OpenCode coding agent: spoken answers, agent questions as cards, session search",
+  "keywords": [
+    "opencode",
+    "opencode-client",
+    "opencode-gui",
+    "gui",
+    "desktop",
+    "electron",
+    "ai-agent",
+    "coding-assistant",
+    "text-to-speech",
+    "tts",
+    "whisper",
+    "session-search"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -44,7 +59,6 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
   },
-  "description": "Локальный клиент к сервису OpenCode: чаты, инструменты, расход, голос",
   "author": "tymas",
   "main": "electron/main.mjs"
 }
