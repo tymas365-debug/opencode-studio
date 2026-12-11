@@ -39,8 +39,13 @@ type ToolIcon = typeof Terminal
 const DEFAULT_TONE = "#a8a4b4"
 
 /** Tool families: one glyph and one accent colour per kind of work. */
-export function toolMeta(name: string): { icon: ToolIcon; tone: string } {
+/** A call that hands work to another agent run, not to a tool. */
+export function isSubagent(name: string): boolean {
   const key = name.toLowerCase()
+  return /(^task$|subagent|delegate)/.test(key) || key.includes("agent")
+}
+
+export function toolMeta(name: string): { icon: ToolIcon; tone: string } {  const key = name.toLowerCase()
   if (/^(shell|bash|terminal|run|sh)$/.test(key) || key.includes("shell")) return { icon: Terminal, tone: DEFAULT_TONE }
   if (key.startsWith("edit") || key.includes("patch") || key === "replace") return { icon: Pencil, tone: DEFAULT_TONE }
   if (key.startsWith("write") || key.includes("create")) return { icon: FilePlus, tone: DEFAULT_TONE }
@@ -265,6 +270,11 @@ export function ActivityMenu({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate font-mono text-[11.5px] text-text">{tool.name}</span>
+                        {isSubagent(tool.name) && (
+                          <span className="shrink-0 rounded border border-accent/30 bg-accent/10 px-1 font-mono text-[9.5px] uppercase tracking-[0.1em] text-accent/90">
+                            {t("субагент")}
+                          </span>
+                        )}
                         {isTransfer(tool.name, `${toolSummary(tool)} ${toolTarget(tool)}`) && active && (
                           <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-[0.1em] text-warn">{t("качает")}</span>
                         )}

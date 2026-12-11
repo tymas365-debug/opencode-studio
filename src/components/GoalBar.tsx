@@ -62,7 +62,10 @@ export function GoalBar({
         {goal.text}
       </span>
 
-      <span className="shrink-0 font-mono text-[10.5px] text-faint">
+      <span
+        className="shrink-0 font-mono text-[10.5px] text-faint"
+        aria-label={t("Ходы {turns} из {max}", { turns: goal.turns, max: goal.maxTurns })}
+      >
         {goal.turns}/{goal.maxTurns}
         {goal.maxTokens > 0 && (
           <span title={t("объём контекста: вход + кэш + выход")}> · {compact(spent)}/{compact(goal.maxTokens)} {t("контекста")}</span>

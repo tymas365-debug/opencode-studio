@@ -6,8 +6,17 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { readService } from "./opencode-proxy.mjs"
+import { capabilityReport } from "./capabilities.mjs"
+import { speedReport } from "./speed.mjs"
+import { releaseNotes } from "./changelog.mjs"
+import { readSettings, writeSettings } from "./settings.mjs"
+import { effectiveFeed, isGithubFeed, isNewer, parseManifest } from "./update.mjs"
+import { detectChecks, runCheck } from "./checks.mjs"
+import { listJobs, removeJob, runJob, saveJob, toggleJob } from "./schedule.mjs"
+import { findInProject, listDirectory, readFile } from "./files.mjs"
 import { readShell, resizeShell, startShell, stopShell, writeShell } from "./console.mjs"
 import { searchMessages } from "./search.mjs"
+import { applyChanges, copyChanges, createIsolated, listIsolated, openIsolated, removeIsolated, sweepIsolated } from "./worktree.mjs"
 
 /** Local, machine-only controls for the app shell: find/minimize/hide the
  * OpenCode desktop window and start the background service when nothing is
@@ -21,24 +30,10 @@ const POWERSHELL = fs.existsSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0
   ? "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
   : "powershell.exe"
 const SERVICE_FILE = path.join(os.homedir(), ".local", "state", "opencode", "service.json")
-const SETTINGS_FILE = path.join(process.env.APPDATA || os.homedir(), "OpenCode Studio", "settings.json")
 const isWindows = process.platform === "win32"
 // Overridable so tests and support runs can shorten the lock without waiting ten minutes.
 const PIN_MAX_FAILURES = Number(process.env.STUDIO_ADMIN_ATTEMPTS || "") || 3
 const PIN_LOCK_MS = Number(process.env.STUDIO_ADMIN_LOCK_MS || "") || 10 * 60 * 1000
-
-function readSettings() {
-  try {
-    return JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"))
-  } catch {
-    return {}
-  }
-}
-
-function writeSettings(next) {
-  fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true })
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2), "utf8")
-}
 
 function readBody(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
@@ -431,6 +426,27 @@ async function ollamaReadings() {
   }
 }
 
+async function ollamaCatalogue() {
+  // What is installed on disk, as opposed to what is loaded right now: the
+  // difference is what the user can start without a download.
+  try {
+    const response = await fetch("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(2000) })
+    if (!response.ok) return []
+    const payload = await response.json()
+    return Array.isArray(payload?.models)
+      ? payload.models.map((model) => ({
+          name: String(model.name || model.model || ""),
+          size: numeric(model.size),
+          family: model?.details?.family ? String(model.details.family) : null,
+          parameters: model?.details?.parameter_size ? String(model.details.parameter_size) : null,
+          quantization: model?.details?.quantization_level ? String(model.details.quantization_level) : null,
+        }))
+      : []
+  } catch {
+    return []
+  }
+}
+
 async function unloadModel(model) {
   if (!model) return { ok: false, error: "model-required" }
   try {
@@ -466,6 +482,60 @@ function runCli(file, args, cwd, timeout = 15000) {
       },
     )
   })
+}
+
+async function gitChanges(cwd) {
+  const failed = (await runCli("git", ["rev-parse", "--is-inside-work-tree"], cwd, 8000)).stdout.trim()
+  if (failed !== "true") return { ok: false, error: "not-a-repository" }
+
+  const branch = (await runCli("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 8000)).stdout.trim()
+  const upstream = await runCli("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd, 8000)
+  const status = await runCli("git", ["status", "--porcelain"], cwd, 15000)
+  const files = status.stdout
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 3)
+    .map((line) => ({ code: line.slice(0, 2).trim(), path: line.slice(3) }))
+
+  let ahead = 0
+  if (upstream.ok) {
+    const count = await runCli("git", ["rev-list", "--count", "@{u}..HEAD"], cwd, 8000)
+    ahead = Number.parseInt(count.stdout.trim(), 10) || 0
+  }
+
+  return {
+    ok: true,
+    branch,
+    upstream: upstream.ok ? upstream.stdout.trim() : null,
+    ahead,
+    clean: files.length === 0,
+    files,
+  }
+}
+
+/** The human side of git: stage everything, commit with a message, push. */
+async function gitCommit(cwd, message) {
+  const text = String(message || "").trim()
+  if (!text) return { ok: false, error: "message-required" }
+  const added = await runCli("git", ["add", "-A"], cwd, 60_000)
+  if (!added.ok) return { ok: false, error: "add-failed", output: (added.stdout + added.stderr).slice(-1000) }
+  const commit = await runCli("git", ["commit", "-m", text], cwd, 120_000)
+  return {
+    ok: commit.ok,
+    output: `${commit.stdout}${commit.stderr}`.trim().slice(-2000),
+    error: commit.ok ? undefined : "commit-failed",
+  }
+}
+
+async function gitPush(cwd) {
+  const branch = (await runCli("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 8000)).stdout.trim()
+  const upstream = await runCli("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd, 8000)
+  const args = upstream.ok ? ["push"] : ["push", "-u", "origin", branch]
+  const push = await runCli("git", args, cwd, 180_000)
+  return {
+    ok: push.ok,
+    output: `${push.stdout}${push.stderr}`.trim().slice(-2000),
+    error: push.ok ? undefined : "push-failed",
+  }
 }
 
 function safeDirectory(value) {
@@ -586,6 +656,11 @@ export function localApi() {
         })
       }
 
+      if (url === "/local/caps" && req.method === "GET") {
+        const query = new URL(req.url || "/", "http://local").searchParams
+        return json(res, 200, await capabilityReport({ force: query.get("refresh") === "1" }))
+      }
+
       if (url === "/local/console/start" && req.method === "POST") {
         let cwd = process.cwd()
         try {
@@ -641,33 +716,95 @@ export function localApi() {
         return json(res, 200, searchMessages(String(query.get("q") || ""), limit))
       }
 
+      // ---- isolated copies for a run -----------------------------------
+      // Two or three models working in one folder overwrite each other, so a
+      // run gets one copy per session. The copy is never deleted implicitly.
+      if (url === "/local/worktree" && req.method === "GET") {
+        return json(res, 200, listIsolated())
+      }
+
+      if (url === "/local/worktree" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          const directory = safeDirectory(body?.directory)
+          if (!directory) return json(res, 400, { ok: false, error: "папка проекта не найдена" })
+          return json(res, 200, { ok: true, run: await createIsolated({ directory }) })
+        } catch (error) {
+          return json(res, 500, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/worktree/changes" && req.method === "GET") {
+        const query = new URL(req.url || "/", "http://local").searchParams
+        return json(res, 200, await copyChanges(String(query.get("id") || "")))
+      }
+
+      if (url === "/local/worktree/apply" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req, 512 * 1024))
+          return json(res, 200, await applyChanges(String(body?.id || ""), body?.paths))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/worktree/remove" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, await removeIsolated(String(body?.id || "")))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/worktree/open" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, await openIsolated(String(body?.id || "")))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/worktree/sweep" && req.method === "POST") {
+        let all = false
+        try {
+          all = Boolean(JSON.parse(await readBody(req))?.all)
+        } catch {
+          all = false
+        }
+        return json(res, 200, await sweepIsolated({ all }))
+      }
+
+      if (url === "/local/changelog" && req.method === "GET") {
+        return json(res, 200, { versions: releaseNotes() })
+      }
+
       if (url === "/local/update" && req.method === "GET") {
         const current = process.env.STUDIO_VERSION || "dev"
-        const feed = process.env.STUDIO_UPDATE_FEED || readSettings().updateFeed || ""
+        // The environment wins (tests, power users), then the saved setting,
+        // then the project's own GitHub releases — so the channel works out of
+        // the box and publishing a release is the only step needed.
+        const feed = effectiveFeed()
         if (!feed) {
           return json(res, 200, { configured: false, current, feed: "" })
         }
         try {
-          const response = await fetch(feed, { signal: AbortSignal.timeout(8000) })
+          const response = await fetch(feed, {
+            headers: isGithubFeed(feed)
+              ? { accept: "application/vnd.github+json", "user-agent": "opencode-studio" }
+              : { accept: "application/json" },
+            signal: AbortSignal.timeout(8000),
+          })
           if (!response.ok) throw new Error(`feed HTTP ${response.status}`)
-          const manifest = await response.json()
-          const latest = String(manifest.version || "").replace(/^v/, "")
-          const value = (text) => String(text).split(".").map((part) => Number.parseInt(part, 10) || 0)
-          const [a, b] = [value(latest), value(current)]
-          let available = false
-          for (let index = 0; index < 3; index += 1) {
-            if ((a[index] ?? 0) !== (b[index] ?? 0)) {
-              available = (a[index] ?? 0) > (b[index] ?? 0)
-              break
-            }
-          }
+          const manifest = parseManifest(await response.json())
           return json(res, 200, {
             configured: true,
             current,
-            latest,
-            available,
-            url: manifest.url || null,
-            notes: manifest.notes || null,
+            latest: manifest.latest,
+            available: isNewer(manifest.latest, current),
+            url: manifest.url,
+            notes: manifest.notes,
             feed,
           })
         } catch (error) {
@@ -749,8 +886,13 @@ export function localApi() {
       }
 
       if (url === "/local/machine" && req.method === "GET") {
-        const [gpu, ollama] = await Promise.all([gpuReadings(), ollamaReadings()])
-        return json(res, 200, { gpu, ollama })
+        const [gpu, ollama, available] = await Promise.all([gpuReadings(), ollamaReadings(), ollamaCatalogue()])
+        return json(res, 200, { gpu, ollama: { ...ollama, available } })
+      }
+
+      if (url === "/local/speed" && req.method === "GET") {
+        const query = new URL(req.url || "/", "http://local").searchParams
+        return json(res, 200, await speedReport({ force: query.get("refresh") === "1" }))
       }
 
       if (url === "/local/machine/unload" && req.method === "POST") {
@@ -761,6 +903,112 @@ export function localApi() {
           model = ""
         }
         return json(res, 200, await unloadModel(model))
+      }
+
+      if (url === "/local/files" && req.method === "GET") {
+        const query = new URL(req.url, "http://local").searchParams
+        const cwd = safeDirectory(query.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await listDirectory(cwd, query.get("path") || "."))
+      }
+
+      if (url === "/local/file" && req.method === "GET") {
+        const query = new URL(req.url, "http://local").searchParams
+        const cwd = safeDirectory(query.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await readFile(cwd, query.get("path") || ""))
+      }
+
+      if (url === "/local/find" && req.method === "GET") {
+        const query = new URL(req.url, "http://local").searchParams
+        const cwd = safeDirectory(query.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await findInProject(cwd, query.get("q") || ""))
+      }
+
+      if (url === "/local/schedule" && req.method === "GET") {
+        return json(res, 200, { jobs: listJobs() })
+      }
+
+      if (url === "/local/schedule" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, saveJob(body))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/schedule/remove" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, removeJob(String(body?.id || "")))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/schedule/toggle" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, toggleJob(String(body?.id || ""), Boolean(body?.enabled)))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/schedule/run" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, await runJob(String(body?.id || ""), { force: true }))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/checks" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, detectChecks(cwd))
+      }
+
+      if (url === "/local/checks/run" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          const cwd = safeDirectory(body?.cwd)
+          if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+          return json(res, 200, await runCheck(cwd, String(body?.name || "")))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/git/changes" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await gitChanges(cwd))
+      }
+
+      if (url === "/local/git/commit" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          const cwd = safeDirectory(body?.cwd)
+          if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+          return json(res, 200, await gitCommit(cwd, body?.message))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/git/push" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          const cwd = safeDirectory(body?.cwd)
+          if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+          return json(res, 200, await gitPush(cwd))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
       }
 
       if (url === "/local/github/status" && req.method === "GET") {

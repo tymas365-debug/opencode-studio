@@ -25,8 +25,10 @@ test.describe("localisation", () => {
     await page.goto("/")
     await page.locator('nav button[aria-label="Settings"]').click()
     await expect(page.getByText("diagnostics", { exact: true })).toBeVisible()
-    const body = (await page.locator("body").innerText()).toLowerCase()
-    expect(body).toContain("diagnostics")
-    expect(body).not.toContain("диагностика")
+    // Only the app's own labels are checked: session titles and message snippets
+    // come from the live service and may be in any language.
+    const labels = (await page.locator(".eyebrow").allInnerTexts()).join(" ").toLowerCase()
+    expect(labels).toContain("diagnostics")
+    expect(labels).not.toContain("диагностика")
   })
 })

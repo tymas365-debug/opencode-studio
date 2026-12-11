@@ -181,6 +181,16 @@ export interface RunItem {
   sessionID: string
   label: string
   model: ModelRef
+  /** Where this session works when the run is isolated: one copy per model. */
+  worktree?: RunWorktree
+}
+
+/** A copy of the project made for one session of a run. */
+export interface RunWorktree {
+  id: string
+  path: string
+  mode: "worktree" | "worktree+overlay" | "copy"
+  branch?: string | null
 }
 
 export interface RunGroup {

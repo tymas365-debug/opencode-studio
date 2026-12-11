@@ -36,3 +36,10 @@ blob-report
 # Local session handoffs are personal and never ship
 HANDOFF*.md
 SESSION-HANDOFF*.md
+
+# Local press material and generated winget manifests
+press-kit/
+winget-*/
+
+# Workflow file needs a token with the workflow scope; keep it local for now
+.github/workflows/nightly.yml

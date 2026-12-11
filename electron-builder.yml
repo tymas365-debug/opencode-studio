@@ -21,6 +21,9 @@ extraResources:
     to: voice/whisper
   - from: server/win-window.ps1
     to: win-window.ps1
+  # "What changed in this version" is read from this file, offline.
+  - from: RELEASE-NOTES.md
+    to: release-notes.md
   - from: app.ico
     to: app.ico
   # node-pty stays outside the asar so its prebuilt binary loads in Electron.

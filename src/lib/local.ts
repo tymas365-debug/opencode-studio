@@ -23,8 +23,7 @@ export interface LocalState {
   windows: LocalWindow[]
 }
 
-export interface UpdateInfo {
-  configured: boolean
+export interface UpdateInfo {  configured: boolean
   current: string
   latest?: string
   available?: boolean
@@ -81,9 +80,37 @@ export interface OllamaModel {
   expiresAt?: string | null
 }
 
+/** A model installed on disk, whether or not it is loaded right now. */
+export interface OllamaInstalled {
+  name: string
+  size: number
+  family?: string | null
+  parameters?: string | null
+  quantization?: string | null
+}
+
 export interface MachineReadings {
   gpu: GpuReading[]
-  ollama: { online: boolean; models: OllamaModel[] }
+  ollama: { online: boolean; models: OllamaModel[]; available?: OllamaInstalled[] }
+}
+
+/** Measured speed per model, from the timing every assistant message carries. */
+export interface SpeedRow {
+  providerID: string
+  modelID: string
+  tokPerSec: number
+  ttftMs: number
+  tasks: number
+  output: number
+  lastAt: number
+}
+
+export interface SpeedReport {
+  online: boolean
+  models: SpeedRow[]
+  sessions: number
+  samples: number
+  checkedAt: number
 }
 
 export interface GithubCheck {
@@ -105,6 +132,77 @@ export interface GithubPull {
   url: string
   updatedAt?: string
   statusCheckRollup?: GithubCheck[]
+}
+
+export interface FileEntry {
+  name: string
+  type: "dir" | "file"
+  size: number
+  mtime: number
+  path: string
+}
+
+export interface FileContent {
+  ok: boolean
+  path?: string
+  size?: number
+  truncated?: boolean
+  binary?: boolean
+  text?: string
+  error?: string
+}
+
+export interface FindHit {
+  path: string
+  kind: "name" | "content"
+  line: number
+  preview: string
+}
+
+export interface ScheduleJob {
+  id: string
+  title: string
+  prompt: string
+  everyMinutes: number
+  directory?: string | null
+  sessionID?: string | null
+  enabled: boolean
+  lastRunAt?: number
+  nextAt?: number | null
+  lastResult?: { at: number; ok: boolean; error?: string; sessionID?: string } | null
+}
+
+export interface CheckScript {  name: string
+  script: string
+}
+
+export interface CheckResult {
+  ok: boolean
+  code?: number
+  ms?: number
+  output?: string
+  error?: string
+}
+
+export interface GitFile {
+  code: string
+  path: string
+}
+
+export interface GitChanges {
+  ok: boolean
+  branch?: string
+  upstream?: string | null
+  ahead?: number
+  clean?: boolean
+  files?: GitFile[]
+  error?: string
+}
+
+export interface GitResult {
+  ok: boolean
+  output?: string
+  error?: string
 }
 
 export interface GithubStatus {
@@ -175,6 +273,57 @@ export interface SearchHit {
   snippet: string
 }
 
+/** A copy of the project made for one session of a run. */
+export interface WorktreeRun {
+  id: string
+  root: string
+  repoRoot?: string | null
+  /** Folder the session works in (a sub-folder when the project is a monorepo). */
+  path: string
+  mode: "worktree" | "worktree+overlay" | "copy"
+  branch?: string | null
+  source: string
+  createdAt: number
+  exists?: boolean
+  stale?: boolean
+}
+
+/** A file the agent touched inside a copy. */
+export interface CopyChange {
+  path: string
+  status: "A" | "M" | "D"
+}
+
+export interface CopyChanges {
+  ok: boolean
+  root?: string
+  project?: string
+  mode?: string
+  files?: CopyChange[]
+  error?: string
+}
+
+export interface WorktreeList {
+  root: string
+  runs: WorktreeRun[]
+  stale: WorktreeRun[]
+}
+
+/** What the running OpenCode service can actually do, checked once a minute. */
+export interface CapsReport {
+  online: boolean
+  version?: string | null
+  tested: string
+  ahead: boolean
+  features: Record<string, boolean | null>
+  missing: string[]
+  unknown: string[]
+  unprobed: string[]
+  required: string[]
+  requiredMissing: string[]
+  checkedAt?: number
+}
+
 const jsonPost = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -196,12 +345,30 @@ export const local = {
     call<{ data: SearchHit[]; building: boolean; indexed: number }>(
       `/local/search?q=${encodeURIComponent(query)}&limit=${limit}`,
     ),
+  worktrees: () => call<WorktreeList>("/local/worktree"),
+  /** Which optional endpoints this service still answers. */
+  caps: (refresh = false) => call<CapsReport>(`/local/caps${refresh ? "?refresh=1" : ""}`),
+  /** One copy of the project for one session of a run. Never deleted implicitly. */
+  createWorktree: (directory: string) =>
+    call<{ ok: boolean; run?: WorktreeRun; error?: string }>("/local/worktree", jsonPost({ directory })),
+  removeWorktree: (id: string) =>
+    call<{ ok: boolean; id?: string; error?: string }>("/local/worktree/remove", jsonPost({ id })),  openWorktree: (id: string) =>
+    call<{ ok: boolean; path?: string; error?: string }>("/local/worktree/open", jsonPost({ id })),
+  /** What the agent changed inside the copy, ready to be taken back. */
+  worktreeChanges: (id: string) =>
+    call<CopyChanges>(`/local/worktree/changes?id=${encodeURIComponent(id)}`),
+  applyWorktree: (id: string, paths: string[]) =>
+    call<{ ok: boolean; copied?: string[]; skipped?: string[] }>("/local/worktree/apply", jsonPost({ id, paths })),
+  sweepWorktrees: (all = false) =>
+    call<{ ok: boolean; removed: string[] }>("/local/worktree/sweep", jsonPost({ all })),
   action: (action: "minimize" | "hide" | "show") =>
     call<{ action: string; windows: LocalWindow[] }>(`/local/windows/${action}`, { method: "POST" }),
   ensureService: () =>
     call<{ started: boolean; reason: string; pid?: number }>("/local/service/ensure", { method: "POST" }),
   voiceState: () => call<VoiceStatus>("/local/voice/state"),
   update: () => call<UpdateInfo>("/local/update"),
+  /** "What changed", read from the release notes shipped next to the app. */
+  changelog: () => call<{ versions: { version: string; notes: string }[] }>("/local/changelog"),
   updateFeed: (url: string, adminToken: string) =>
     call<{ ok: boolean; feed: string }>("/local/update/feed", {
       method: "POST",
@@ -236,6 +403,13 @@ export const local = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text }),
     }),
+  /** The server decides what "read only the summary" means, so both engines agree. */
+  voicePrepare: (text: string, mode: "full" | "summary") =>
+    call<{ text: string; truncated: boolean; mode: string; chars: number }>("/local/voice/prepare", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, mode }),
+    }),
   /** Gemini Live narrator; resolves when the spoken audio has finished. */
   voiceLive: (text: string) =>
     call<{ ok: boolean }>("/local/voice/live", {
@@ -258,6 +432,7 @@ export const local = {
       body: JSON.stringify({ sessions }),
     }),
   machine: () => call<MachineReadings>("/local/machine"),
+  speed: (refresh = false) => call<SpeedReport>(`/local/speed${refresh ? "?refresh=1" : ""}`),
   unload: (model: string) =>
     call<{ ok: boolean; error?: string }>("/local/machine/unload", {
       method: "POST",
@@ -265,7 +440,31 @@ export const local = {
       body: JSON.stringify({ model }),
     }),
   githubStatus: (cwd: string) => call<GithubStatus>(`/local/github/status?cwd=${encodeURIComponent(cwd)}`),
-  githubPulls: (cwd: string) =>
+  gitChanges: (cwd: string) => call<GitChanges>(`/local/git/changes?cwd=${encodeURIComponent(cwd)}`),
+  checks: (cwd: string) =>
+    call<{ ok: boolean; checks?: CheckScript[]; error?: string }>(`/local/checks?cwd=${encodeURIComponent(cwd)}`),  runCheck: (cwd: string, name: string) =>
+    call<CheckResult>("/local/checks/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, name }) }),
+  schedule: () => call<{ jobs: ScheduleJob[] }>("/local/schedule"),
+  files: (cwd: string, folder = ".") =>
+    call<{ ok: boolean; path?: string; entries?: FileEntry[]; error?: string }>(
+      `/local/files?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(folder)}`,
+    ),
+  file: (cwd: string, target: string) =>
+    call<FileContent>(`/local/file?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(target)}`),
+  find: (cwd: string, query: string) =>
+    call<{ ok: boolean; results?: FindHit[]; scanned?: number }>(
+      `/local/find?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`,
+    ),  saveSchedule: (job: Partial<ScheduleJob>) =>
+    call<{ ok: boolean; job?: ScheduleJob; error?: string }>("/local/schedule", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(job) }),
+  removeSchedule: (id: string) =>
+    call<{ ok: boolean; error?: string }>("/local/schedule/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }),
+  toggleSchedule: (id: string, enabled: boolean) =>
+    call<{ ok: boolean; job?: ScheduleJob; error?: string }>("/local/schedule/toggle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, enabled }) }),
+  runSchedule: (id: string) =>
+    call<{ ok: boolean; error?: string; sessionID?: string }>("/local/schedule/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }),  gitCommit: (cwd: string, message: string) =>
+    call<GitResult>("/local/git/commit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, message }) }),
+  gitPush: (cwd: string) =>
+    call<GitResult>("/local/git/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) }),  githubPulls: (cwd: string) =>
     call<{ ok: boolean; pulls: GithubPull[]; error?: string }>(`/local/github/pulls?cwd=${encodeURIComponent(cwd)}`),
   githubCreate: (input: { cwd: string; title: string; body: string; base?: string }) =>
     call<{ ok: boolean; url?: string | null; error?: string; output?: string }>("/local/github/create", {

@@ -3,6 +3,8 @@ import {
   Bell,
   CircleAlert,
   CircleCheck,
+  ChevronDown,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -16,14 +18,20 @@ import {
   Square,
   Volume1,
   Volume2,
+  X,
 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
-import { shortenPath } from "../lib/format"
-import { local, windowStatus, type LocalState, type UpdateInfo, type VoiceStatus } from "../lib/local"
+import { shortenPath, relativeTime } from "../lib/format"
+import { local, windowStatus, type LocalState, type ScheduleJob, type UpdateInfo, type VoiceStatus } from "../lib/local"
 import { getLang, plural, setLang, t } from "../lib/i18n"
+import { capabilityList } from "../lib/caps"
+import { buildReport } from "../lib/report"
+import { useApiFailures } from "../hooks/useApiFailures"
+import { applyPushToTalk, pushToTalkEnabled, rememberPushToTalk } from "../lib/ptt"
 import { shortcut } from "../lib/keys"
 import { AdminPanel } from "../components/AdminPanel"
-import { MachinePanel } from "../components/MachinePanel"
+import { FeedbackPanel } from "../components/FeedbackPanel"
+import { Markdown } from "../components/Markdown"
 import { useVoice } from "../lib/voice"
 import {
   NOTIFY_KEY,
@@ -44,7 +52,7 @@ const WINDOW_STATUS: Record<ReturnType<typeof windowStatus>, { text: string; ton
   absent: { text: t("приложение не запущено"), tone: "text-bad", dot: "bg-bad" },
 }
 
-export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenGithub?: () => void }) {
+export function SettingsView({ studio }: { studio: Studio }) {
   const [directory, setDirectory] = useState(studio.directory)
   const [saved, setSaved] = useState(false)
   const [machine, setMachine] = useState<LocalState | null>(null)
@@ -52,6 +60,27 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checking, setChecking] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notes, setNotes] = useState<{ version: string; text: string } | null>(null)
+  const [notesBusy, setNotesBusy] = useState(false)
+  const [jobs, setJobs] = useState<ScheduleJob[]>([])
+  const [jobPrompt, setJobPrompt] = useState("")
+  const [jobMinutes, setJobMinutes] = useState("60")
+  const [jobBusy, setJobBusy] = useState(false)
+  const [jobNote, setJobNote] = useState<string | null>(null)
+
+  const loadJobs = async () => {
+    try {
+      const answer = await local.schedule()
+      setJobs(answer.jobs ?? [])
+    } catch {
+      setJobs([])
+    }
+  }
+
+  useEffect(() => {
+    void loadJobs()
+  }, [])
   const [adminOpen, setAdminOpen] = useState(false)
   const voice = useVoice()
   const [notifyOn, setNotifyOn] = useState(() => readFlag(NOTIFY_KEY, true))
@@ -66,6 +95,79 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
   })
 
   useEffect(() => setDirectory(studio.directory), [studio.directory])
+
+  const failures = useApiFailures()
+  const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle")
+  const [pttOn, setPttOn] = useState(pushToTalkEnabled)
+  const [pttState, setPttState] = useState<"idle" | "ok" | "browser" | "taken" | "off">("idle")
+
+  // The shell registers the key; the page keeps the choice.
+  useEffect(() => {
+    let alive = true
+    void applyPushToTalk(pttOn).then((result) => {
+      if (!alive) return
+      if (!result) setPttState(pttOn ? "browser" : "off")
+      else setPttState(result.ok ? (pttOn ? "ok" : "off") : "taken")
+    })
+    return () => {
+      alive = false
+    }
+  }, [pttOn])
+
+  const togglePtt = (value: boolean) => {
+    setPttOn(value)
+    rememberPushToTalk(value)
+  }
+
+  const pttHint =
+    pttState === "taken"
+      ? t("не удалось занять: клавиша занята другой программой")
+      : pttState === "browser"
+        ? t("в браузере работает только при открытом окне")
+        : t("начать и закончить запись из любого окна")
+
+  /** "What changed": the feed's own text for a new version, else the notes shipped with the app. */
+  const openNotes = async () => {
+    if (notesOpen) {
+      setNotesOpen(false)
+      return
+    }
+    setNotesOpen(true)
+    if (notes) return
+    if (update?.available && update.notes) {
+      setNotes({ version: update.latest ?? "", text: update.notes })
+      return
+    }
+    setNotesBusy(true)
+    try {
+      const answer = await local.changelog()
+      const current = (update?.current ?? machine?.appVersion ?? "").replace(/^v/, "")
+      const entry = answer.versions.find((item) => item.version === current) ?? answer.versions[0] ?? null
+      setNotes(entry ? { version: entry.version, text: entry.notes } : null)
+    } catch {
+      setNotes(null)
+    } finally {
+      setNotesBusy(false)
+    }
+  }
+
+  /** One text block instead of "it broke": versions, paths and the last refusals. */
+  const copyReport = async () => {
+    const text = buildReport({
+      app: machine?.appVersion,
+      platform: machine?.platform,
+      machine,
+      caps: studio.caps,
+      failures,
+    })
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied("done")
+    } catch {
+      setCopied("failed")
+    }
+    window.setTimeout(() => setCopied("idle"), 2500)
+  }
 
   const refreshMachine = async () => {
     try {
@@ -86,8 +188,7 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
     }
   }
 
-  const refreshAll = async () => {
-    setBusy("diagnostics")
+  const refreshAll = async () => {    setBusy("diagnostics")
     try {
       await Promise.all([
         refreshMachine(),
@@ -406,6 +507,21 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
             <span>{t("Ctrl+Shift+L — озвучить")}</span>
           </div>
         </div>
+
+        <div className="mt-4 space-y-3 border-t border-line pt-3">
+          <ToggleRow
+            checked={voice.mode === "summary"}
+            onChange={(value) => voice.setMode(value ? "summary" : "full")}
+            label={t("Читать только итог")}
+            hint={t("Около 600 символов без кода, таблиц и ссылок. В конце прозвучит «дальше на экране». Выключено — читается весь ответ.")}
+          />
+          <ToggleRow
+            checked={pttOn}
+            onChange={togglePtt}
+            label={t("Глобальная клавиша диктовки")}
+            hint={`Ctrl+Alt+Space · ${pttHint}`}
+          />
+        </div>
       </section>
 
       <section className="glass mt-3 rounded-2xl p-5">
@@ -470,7 +586,263 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
         </div>
       </section>
 
-      <MachinePanel />
+      <section className="glass mt-3 rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="eyebrow">{t("обновления")}</div>
+            <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
+              {t(" Текущая версия и проверка канала. Ничего не скачивается само: приложение показывает, что вышло новее, решение — за вами. ")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void checkUpdate()}
+            disabled={checking}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-3 text-[12px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-50"
+          >
+            {checking ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+            {t(" Проверить обновление ")}</button>
+        </div>
+
+        <div className="mt-4 grid gap-2 md:grid-cols-2">
+          <DiagRow
+            label={t("Текущая версия")}
+            ok
+            value={`v${(update?.current ?? machine?.appVersion ?? "—").replace(/^v/, "")}`}
+          />
+          <DiagRow
+            label={t("Статус")}
+            ok={!update?.available && !update?.error}
+            value={
+              !update
+                ? t("не проверялось")
+                : update.error
+                  ? t("ошибка: {error}", { error: update.error })
+                  : !update.configured
+                    ? t("канал не настроен — проверка недоступна")
+                    : update.available
+                      ? t("доступна {version}", { version: update.latest ?? "" })
+                      : t("последняя версия")
+            }
+            action={
+              update?.available && update.url ? (
+                <a
+                  href={update.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 rounded-md border border-accent/35 px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-accent transition-colors hover:bg-accent/10"
+                >
+                  <Download size={10} />
+                  {t(" скачать ")}</a>
+              ) : undefined
+            }
+          />
+        </div>
+
+        <div className="mt-3 border-t border-line pt-3">
+          <button
+            type="button"
+            onClick={() => void openNotes()}
+            aria-expanded={notesOpen}
+            className="flex items-center gap-1.5 text-[12px] text-muted transition-colors hover:text-text"
+          >
+            <ChevronDown size={12} className={`transition-transform ${notesOpen ? "rotate-180" : ""}`} />
+            {update?.available
+              ? t("что изменилось в {version}", { version: update.latest ?? "" })
+              : t("что изменилось в этой версии")}
+          </button>
+          {notesOpen && (
+            <div className="mt-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2.5 text-[12px] leading-relaxed text-muted">
+              {notesBusy ? (
+                <span className="font-mono text-[11px] text-faint">{t("читаю…")}</span>
+              ) : notes ? (
+                <Markdown>{notes.text}</Markdown>
+              ) : (
+                <span className="font-mono text-[11px] text-faint">{t("список изменений не найден")}</span>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="glass mt-3 rounded-2xl p-5">
+        <div className="min-w-0">
+          <div className="eyebrow">{t("расписание")}</div>
+          <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
+            {t(" Повторяющиеся задачи: приложение само отправит этот текст агенту раз в N минут. Работает, пока открыта студия; первая сессия создаётся автоматически, дальше задача продолжает её. ")}</p>
+        </div>
+
+        {jobs.length === 0 && (
+          <p className="mt-3 font-mono text-[11px] text-faint">{t("Пока ничего не запланировано.")}</p>
+        )}
+
+        {jobs.length > 0 && (
+          <ul className="mt-3 divide-y divide-line/50">
+            {jobs.map((job) => (
+              <li key={job.id} className="flex flex-wrap items-center gap-2 py-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={job.enabled}
+                  aria-label={t("Включить задачу: {title}", { title: job.title })}
+                  onClick={async () => {
+                    await local.toggleSchedule(job.id, !job.enabled).catch(() => undefined)
+                    await loadJobs()
+                  }}
+                  className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                    job.enabled ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
+                  }`}
+                >
+                  <span
+                    className={`absolute left-0.5 top-0.5 size-4 rounded-full bg-white transition-transform duration-150 ${
+                      job.enabled ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+                <span className="min-w-0 flex-1 truncate text-[12px] text-text/85" title={job.prompt}>
+                  {job.title}
+                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-faint">
+                  {t("каждые {n} мин", { n: job.everyMinutes })}
+                  {job.lastResult
+                    ? ` · ${job.lastResult.ok ? t("ок") : t("ошибка")} ${relativeTime(job.lastResult.at)}`
+                    : ""}
+                </span>
+                <button
+                  type="button"
+                  disabled={jobBusy}
+                  onClick={async () => {
+                    setJobBusy(true)
+                    setJobNote(null)
+                    try {
+                      const result = await local.runSchedule(job.id)
+                      setJobNote(result.ok ? t("задача запущена") : result.error || t("не удалось запустить"))
+                      await loadJobs()
+                    } catch {
+                      setJobNote(t("не удалось запустить"))
+                    } finally {
+                      setJobBusy(false)
+                    }
+                  }}
+                  className="flex h-7 shrink-0 items-center rounded-lg border border-line px-2 text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+                >
+                  {t("запустить сейчас")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("Удалить задачу: {title}", { title: job.title })}
+                  onClick={async () => {
+                    await local.removeSchedule(job.id).catch(() => undefined)
+                    await loadJobs()
+                  }}
+                  className="grid size-7 shrink-0 place-items-center rounded-lg text-faint transition-colors hover:text-bad"
+                >
+                  <X size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            value={jobPrompt}
+            onChange={(event) => setJobPrompt(event.target.value)}
+            placeholder={t("Что делать каждый раз?")}
+            aria-label={t("Текст задачи по расписанию")}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-black/20 px-2 text-[11.5px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent/60"
+          />
+          <input
+            value={jobMinutes}
+            onChange={(event) => setJobMinutes(event.target.value)}
+            inputMode="numeric"
+            aria-label={t("Интервал в минутах")}
+            className="h-8 w-16 shrink-0 rounded-lg border border-line-field bg-black/20 px-2 font-mono text-[11.5px] text-text outline-none focus:border-accent/60"
+          />
+          <button
+            type="button"
+            disabled={jobBusy || !jobPrompt.trim()}
+            onClick={async () => {
+              setJobBusy(true)
+              setJobNote(null)
+              try {
+                const result = await local.saveSchedule({
+                  prompt: jobPrompt.trim(),
+                  everyMinutes: Number(jobMinutes) || 60,
+                  directory: studio.directory || null,
+                })
+                setJobNote(result.ok ? t("добавлено") : result.error || t("не удалось сохранить"))
+                if (result.ok) setJobPrompt("")
+                await loadJobs()
+              } catch {
+                setJobNote(t("не удалось сохранить"))
+              } finally {
+                setJobBusy(false)
+              }
+            }}
+            className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+          >
+            {t("Добавить")}
+          </button>
+        </div>
+        {jobNote && <p className="mt-2 font-mono text-[10.5px] text-faint">{jobNote}</p>}
+      </section>
+
+      <FeedbackPanel
+        appVersion={machine?.appVersion}
+        platform={machine?.platform}
+        serviceVersion={studio.server?.version ?? studio.caps?.version ?? undefined}
+      />
+      <section className="glass mt-3 rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="eyebrow">{t("совместимость")}</div>
+            <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
+              {t(
+                " Какие функции OpenCode отвечают этой сборке. Studio проверена до {version}: если сервис новее, часть экранов может отставать на один релиз.",
+                { version: studio.caps?.tested ?? "—" },
+              )}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void studio.refreshCaps()}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-3 text-[12px] text-muted transition-colors hover:border-white/25 hover:text-text"
+          >
+            <RefreshCw size={12} />
+            {t(" Проверить снова ")}</button>
+        </div>
+
+        <div className="mt-4 grid gap-2 md:grid-cols-2">
+          <DiagRow
+            label={t("Сервис")}
+            ok={Boolean(studio.caps?.online)}
+            value={
+              studio.caps?.version
+                ? `v${studio.caps.version}`
+                : studio.caps?.online
+                  ? t("версия неизвестна")
+                  : t("не подключён")
+            }
+          />
+          <DiagRow
+            label={t("Проверено до")}
+            ok={Boolean(studio.caps) && !studio.caps?.ahead}
+            value={studio.caps ? `v${studio.caps.tested}${studio.caps.ahead ? ` · ${t("сервис новее")}` : ""}` : "—"}
+          />
+        </div>
+
+        {studio.caps && studio.caps.missing.length > 0 && (
+          <p className="mt-3 rounded-lg border border-warn/35 bg-warn/[0.08] px-3 py-2 text-[11.5px] text-warn">
+            {t("Недоступно на этом сервисе: {list}. Эти кнопки скрыты, остальное работает.", {
+              list: capabilityList(studio.caps.missing),
+            })}
+          </p>
+        )}
+        {studio.caps && studio.caps.unknown.length > 0 && studio.caps.missing.length === 0 && (
+          <p className="mt-3 text-[11.5px] text-faint">
+            {t("Часть проверок не ответила — такие функции считаются доступными, пока не доказано обратное.")}
+          </p>
+        )}
+      </section>
 
       <section className="glass mt-3 rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -529,42 +901,6 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
             ok={Boolean(voiceStatus?.tts && voiceStatus?.stt)}
             value={`piper ${voiceStatus?.tts ? t("готов") : t("нет")} · whisper.cpp ${voiceStatus?.stt ? t("готов") : t("нет")}`}
           />
-          <DiagRow
-            label={t("Обновления")}
-            ok={update?.configured ? !update.error && !update.available : true}
-            value={
-              !update
-                ? t("не проверялись")
-                : !update.configured
-                  ? t("не настроены · STUDIO_UPDATE_FEED")
-                  : update.error
-                    ? t("ошибка: {error}", { error: update.error })
-                    : update.available
-                      ? t("доступна {version}", { version: update.latest ?? "" })
-                      : t("последняя версия ({version})", { version: update.current })
-            }
-            action={
-              update?.available && update.url ? (
-                <a
-                  href={update.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-1 rounded-md border border-accent/35 px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-accent transition-colors hover:bg-accent/10"
-                >
-                  <Download size={10} />
-                  {t(" скачать ")}</a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void checkUpdate()}
-                  disabled={checking}
-                  className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-text disabled:opacity-50"
-                >
-                  {checking ? t("проверяю") : t("проверить")}
-                </button>
-              )
-            }
-          />
         </div>
 
         {machine?.issues && machine.issues.length > 0 && (
@@ -593,6 +929,53 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
               </div>
             ))}
           </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3">
+          <span className="eyebrow">{t("последние ошибки API")}</span>
+          <div className="flex items-center gap-2">
+            {copied !== "idle" && (
+              <span
+                role="status"
+                className={`font-mono text-[10.5px] uppercase tracking-[0.1em] ${copied === "done" ? "text-ok" : "text-bad"}`}
+              >
+                {copied === "done" ? t("отчёт скопирован") : t("не удалось скопировать")}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void copyReport()}
+              className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[11px] text-muted transition-colors hover:border-white/25 hover:text-text"
+            >
+              <Copy size={11} />
+              {t("Скопировать отчёт")}
+            </button>
+          </div>
+        </div>
+
+        {failures.length === 0 ? (
+          <p className="mt-2 text-[11.5px] text-faint">
+            {t("Пусто: запросы к сервису проходят без ошибок.")}
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-1">
+            {failures.map((failure) => (
+              <li
+                key={`${failure.path}-${failure.status}-${failure.at}`}
+                className="flex items-baseline gap-2 rounded-lg bg-white/[0.03] px-2 py-1 font-mono text-[10.5px] text-muted"
+              >
+                <span className="shrink-0 text-faint">
+                  {new Date(failure.at).toLocaleTimeString("ru-RU", { hour12: false })}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-text/80" title={failure.message}>
+                  {failure.path}
+                </span>
+                <span className={`shrink-0 ${failure.status === 0 ? "text-warn" : "text-bad"}`}>
+                  {failure.status === 0 ? t("нет ответа") : `HTTP ${failure.status}`}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 
@@ -671,7 +1054,7 @@ export function SettingsView({ studio, onOpenGithub }: { studio: Studio; onOpenG
       <p className="mt-3 px-1 font-mono text-[11px] leading-relaxed text-faint">
         {t(" Локальный клиент к сервису OpenCode · интерфейс повторяет структуру дашборда из референса, но без заглушек: всё, что на экране, приходит из живого API. ")}</p>
 
-      <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} onOpenGithub={onOpenGithub} />
+      <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
     </div>
   )
 }

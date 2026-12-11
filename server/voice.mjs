@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process"
+import { spawn, execFile } from "node:child_process"
 import fs from "node:fs"
 import { cpus, homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { killTree } from "./proc.mjs"
 
 /**
  * Offline voice for OpenCode Studio.
@@ -100,6 +101,73 @@ export function splitSpeech(text, limit = CHUNK_LIMIT) {
   return chunks
 }
 
+/**
+ * "Read only the summary": drop what should never be spoken — code, tables,
+ * links, markup — and keep the opening thought. Cutting happens on a sentence
+ * boundary and says out loud that the rest stays on screen, because a narrator
+ * that stops mid-word sounds broken.
+ */
+export function summaryText(text, limit = 600) {
+  const clean = String(text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/~~~[\s\S]*?~~~/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}\|.*\|\s*$/gm, " ")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s{0,3}>\s?/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (clean.length <= limit) return { text: clean, truncated: false }
+
+  const head = clean.slice(0, limit)
+  const boundary = Math.max(
+    head.lastIndexOf(". "),
+    head.lastIndexOf("! "),
+    head.lastIndexOf("? "),
+    head.lastIndexOf("… "),
+  )
+  const kept =
+    boundary > limit * 0.4 ? head.slice(0, boundary + 1) : head.slice(0, Math.max(0, head.lastIndexOf(" ")))
+  return { text: kept.trim(), truncated: true }
+}
+
+/**
+ * Every process still holding the narrator script. A launcher (uv's python shim)
+ * can exit while the real reader it started keeps going, so the tracked pid is
+ * not enough; the script name in the command line is.
+ */
+function narratorPids() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve([])
+    const mark = path.basename(LIVE_READ || "live_read.py")
+    const query = [
+      "$ErrorActionPreference='SilentlyContinue'",
+      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${mark}*' -and $_.Name -match '^(python|pythonw|node)\\.exe$' } | ForEach-Object { $_.ProcessId }`,
+    ].join("; ")
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", query],
+      { windowsHide: true, timeout: 8000 },
+      (error, stdout) => {
+        if (error) return resolve([])
+        resolve(
+          String(stdout || "")
+            .split(/\s+/)
+            .map((value) => Number(value))
+            .filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid),
+        )
+      },
+    )
+  })
+}
+
 function run(child, stdin) {
   return new Promise((resolve, reject) => {
     let stderr = ""
@@ -118,6 +186,33 @@ function run(child, stdin) {
 export function voiceApi() {
   const { piper: PIPER, piperModel: PIPER_MODEL, whisper: WHISPER, whisperModel: WHISPER_MODEL } = voicePaths()
   const pending = new Map()
+  /** The running Gemini Live narrator, if any: python plus its own ffplay. */
+  let narrator = null
+
+  /**
+   * Stops the cloud narrator completely. Its python side respawns `ffplay` on
+   * the next audio chunk, so killing the player alone leaves a voice talking —
+   * that was the "stop stutters and then continues" bug.
+   */
+  const stopNarrator = async () => {
+    const child = narrator
+    narrator = null
+    if (child?.pid) {
+      const killed = await killTree(child.pid)
+      // A tree kill normally takes the player with it.
+      if (killed) return true
+    }
+    // The process we spawned may be a launcher that exited while the real reader
+    // kept going, so the marker in its command line finds the survivor.
+    let found = 0
+    for (const pid of await narratorPids()) {
+      found += 1
+      await killTree(pid)
+    }
+    // A player can outlive a broken pipe; nothing else owns it at this point.
+    spawn("taskkill", ["/F", "/IM", "ffplay.exe"], { windowsHide: true, stdio: "ignore" })
+    return found > 0
+  }
 
   const piperReady = () => fs.existsSync(PIPER) && fs.existsSync(PIPER_MODEL)
   const whisperReady = () => fs.existsSync(WHISPER) && fs.existsSync(WHISPER_MODEL)
@@ -217,6 +312,17 @@ export function voiceApi() {
         return
       }
 
+      if (url.pathname === "/local/voice/prepare" && req.method === "POST") {
+        const payload = await readJson(req)
+        const text = String(payload.text || "").slice(0, MAX_TEXT)
+        const mode = payload.mode === "summary" ? "summary" : "full"
+        // The closing phrase is added by the client: the server does not know
+        // which language the interface is in.
+        const answer = mode === "summary" ? summaryText(text) : { text, truncated: false }
+        reply(res, 200, { text: answer.text, truncated: answer.truncated, mode, chars: answer.text.length })
+        return
+      }
+
       if (url.pathname === "/local/voice/live" && req.method === "POST") {
         const payload = await readJson(req)
         const text = String(payload.text || "").slice(0, MAX_TEXT).trim()
@@ -231,9 +337,15 @@ export function voiceApi() {
         fs.mkdirSync(TMP, { recursive: true })
         const file = path.join(TMP, `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.txt`)
         fs.writeFileSync(file, text, "utf8")
+        // Never two narrators: the previous reading dies before a new one starts.
+        await stopNarrator()
         const child = spawn(LIVE_PYTHON, [LIVE_READ, file], {
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],
+        })
+        narrator = child
+        child.once("exit", () => {
+          if (narrator === child) narrator = null
         })
         let stderr = ""
         child.stderr?.on("data", (chunk) => {
@@ -325,10 +437,10 @@ export function voiceApi() {
       }
 
       if (url.pathname === "/local/voice/stop" && req.method === "POST") {
-        // Browser playback is stopped by the client; the Live narrator runs its
-        // own ffplay, so the server kills that process too.
-        spawn("taskkill", ["/F", "/IM", "ffplay.exe"], { windowsHide: true, stdio: "ignore" })
-        reply(res, 200, { ok: true })
+        // Browser playback (Piper) stops on its own: the client drops the audio
+        // element. The cloud narrator lives on this machine, so the tree goes.
+        const stopped = await stopNarrator()
+        reply(res, 200, { ok: true, stopped })
         return
       }
 

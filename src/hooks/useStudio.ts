@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, ApiError, subscribeEvents, type ServerInfo } from "../lib/api"
-import { local } from "../lib/local"
+import { local, type CapsReport, type WorktreeRun } from "../lib/local"
 import type {
   AgentInfo,
   AssistantPart,
@@ -17,6 +17,7 @@ import type {
   PermissionRequest,
   RunGroup,
   RunItem,
+  RunWorktree,
   SessionInfo,
   SessionActivity,
   SessionGoal,
@@ -258,7 +259,11 @@ export function useStudio() {
     try {
       const raw = window.localStorage.getItem("ocstudio.runs")
       const parsed = raw ? JSON.parse(raw) : []
-      return Array.isArray(parsed) ? parsed.slice(0, 3) : []
+      const saved: RunGroup[] = Array.isArray(parsed) ? parsed.slice(0, 3) : []
+      // A run interrupted while its copies were being made has no sessions yet.
+      return saved
+        .map((run) => ({ ...run, items: (run.items ?? []).filter((item) => !String(item.sessionID).startsWith("pending-")) }))
+        .filter((run) => run.items.length > 0)
     } catch {
       return []
     }
@@ -270,6 +275,24 @@ export function useStudio() {
   /** Forms this studio answered itself, so the echo from the service is not repeated. */
   const handledForms = useRef(new Set<string>())
   const rawListeners = useRef(new Set<(event: { type: string; data: Record<string, unknown> }) => void>())
+  /** Run isolation is on by default: two agents in one folder overwrite each other. */
+  const [isolation, setIsolation] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("ocstudio.runIsolation") !== "0"
+    } catch {
+      return true
+    }
+  })
+  const [staleCopies, setStaleCopies] = useState<WorktreeRun[]>([])
+  const [caps, setCaps] = useState<CapsReport | null>(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("ocstudio.runIsolation", isolation ? "1" : "0")
+    } catch {
+      /* private mode */
+    }
+  }, [isolation])
 
   const patch = useCallback((next: Partial<StudioState> | ((current: StudioState) => Partial<StudioState>)) => {
     setState((current) => ({ ...current, ...(typeof next === "function" ? next(current) : next) }))
@@ -477,17 +500,22 @@ export function useStudio() {
     patch({ connection: "connecting", notice: null })
 
     const load = async () => {
+      // What this service can actually do decides which extras are even asked for.
+      const caps = await local.caps().catch(() => null)
+      setCaps(caps)
+      const formsOn = caps?.features?.forms !== false
+      const limitsOn = caps?.features?.limits !== false
       const [info, location, models, sessions, fallback, limits, agents, commands, skills, forms] = await Promise.all([
         api.info(),
         api.location().catch(() => null),
         api.models().catch(() => ({ data: [] as ModelInfo[] })),
         fetchAllSessions(),
         api.defaultModel().catch(() => null),
-        api.limits().catch(() => ({ data: null })),
+        limitsOn ? api.limits().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
         api.agents().catch(() => ({ data: [] as AgentInfo[] })),
         api.commands().catch(() => ({ data: [] as CommandInfo[] })),
         api.skills().catch(() => ({ data: [] as SkillInfo[] })),
-        api.forms().catch(() => ({ data: [] as FormInfo[] })),
+        formsOn ? api.forms().catch(() => ({ data: [] as FormInfo[] })) : Promise.resolve({ data: [] as FormInfo[] }),
       ])
       patch({
         connection: "online",
@@ -530,6 +558,12 @@ export function useStudio() {
   useEffect(() => {
     void bootstrap()
   }, [bootstrap])
+
+  /** The compatibility block asks the service again instead of trusting the minute cache. */
+  const refreshCaps = useCallback(async () => {
+    const report = await local.caps(true).catch(() => null)
+    if (report) setCaps(report)
+  }, [])
 
   // ---- live event stream -------------------------------------------------
   useEffect(() => {
@@ -1012,10 +1046,56 @@ export function useStudio() {
     async (input: { prompt: string; models: { id: string; providerID: string; label: string }[] }) => {
       const text = input.prompt.trim()
       if (!text || input.models.length < 2) return
+      const directory = state.directory || undefined
+      const isolate = isolation && Boolean(directory)
+      const groupID = `run_${Date.now()}`
+
+      // The bar appears before the copies exist: a big folder takes a while and
+      // an empty screen for half a minute looks like a broken button.
+      setRuns((current) => [
+        {
+          id: groupID,
+          prompt: text,
+          startedAt: Date.now(),
+          items: input.models.slice(0, 3).map((model, index) => ({
+            sessionID: `pending-${index}`,
+            label: model.label,
+            model: { id: model.id, providerID: model.providerID },
+          })),
+        },
+        ...current,
+      ].slice(0, 3))
+
+      // Copies come first: a session has to be born in the folder it will work
+      // in, and a copy that cannot be made must not cost the run.
+      const prepared = await Promise.all(
+        input.models.slice(0, 3).map(async (model) => {
+          let target = directory
+          let worktree: RunWorktree | undefined
+          if (isolate && directory) {
+            try {
+              const answer = await local.createWorktree(directory)
+              if (answer?.run?.path) {
+                target = answer.run.path
+                worktree = {
+                  id: answer.run.id,
+                  path: answer.run.path,
+                  mode: answer.run.mode,
+                  branch: answer.run.branch ?? null,
+                }
+              }
+            } catch {
+              /* no copy: the run still works, the models just share the folder */
+            }
+          }
+          return { model, target, worktree }
+        }),
+      )
+
       const items: RunItem[] = []
-      for (const model of input.models.slice(0, 3)) {
+      for (const { model, target, worktree } of prepared) {
         try {
-          const created = await api.createSession(state.directory || undefined)
+          const created = await api.createSession(target)
           const session = created.data
           await api.setModel(session.id, { id: model.id, providerID: model.providerID })
           setState((current) => ({ ...current, sessions: sortSessions([session, ...current.sessions]) }))
@@ -1023,17 +1103,19 @@ export function useStudio() {
             sessionID: session.id,
             label: model.label,
             model: { id: model.id, providerID: model.providerID },
+            worktree,
           })
         } catch {
           /* a model that failed to open must not block the rest */
+          if (worktree) void local.removeWorktree(worktree.id).catch(() => undefined)
         }
       }
       if (items.length < 2) {
+        setRuns((current) => current.filter((run) => run.id !== groupID))
         setActionError(t("Не удалось создать сессии для прогона"))
         return
       }
-      const group: RunGroup = { id: `run_${Date.now()}`, prompt: text, startedAt: Date.now(), items }
-      setRuns((current) => [group, ...current].slice(0, 3))
+      setRuns((current) => current.map((run) => (run.id === groupID ? { ...run, items } : run)))
       await Promise.all(
         items.map(async (item) => {
           trackActivity(item.sessionID, { status: "busy", tool: undefined, summary: undefined, detail: undefined })
@@ -1045,7 +1127,7 @@ export function useStudio() {
         }),
       )
     },
-    [state.directory, trackActivity],
+    [isolation, state.directory, trackActivity],
   )
 
   const stopRun = useCallback(
@@ -1067,6 +1149,72 @@ export function useStudio() {
       current.map((run) => (run.id === runID ? { ...run, kept: run.kept === sessionID ? undefined : sessionID } : run)),
     )
   }, [])
+
+  // ---- isolated copies ---------------------------------------------------
+  // A copy holds the agent's work, so nothing here deletes one on its own: the
+  // user removes a copy, or accepts the offer for copies older than a day.
+  const refreshCopies = useCallback(async () => {
+    try {
+      const answer = await local.worktrees()
+      setStaleCopies(answer.stale ?? [])
+    } catch {
+      /* a plain browser build has no local layer */
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshCopies()
+  }, [refreshCopies])
+
+  const revealCopy = useCallback(async (id: string) => {
+    try {
+      const answer = await local.openWorktree(id)
+      if (!answer.ok) setActionError(t("Не удалось открыть папку копии"))
+    } catch {
+      setActionError(t("Не удалось открыть папку копии"))
+    }
+  }, [])
+
+  const discardCopy = useCallback(
+    async (runID: string, sessionID: string) => {
+      const group = runs.find((run) => run.id === runID)
+      const item = group?.items.find((entry) => entry.sessionID === sessionID)
+      if (!item?.worktree) return
+      try {
+        await local.removeWorktree(item.worktree.id)
+      } catch {
+        setActionError(t("Не удалось удалить копию"))
+        return
+      }
+      setRuns((current) =>
+        current.map((run) =>
+          run.id === runID
+            ? {
+                ...run,
+                items: run.items.map((entry) =>
+                  entry.sessionID === sessionID ? { ...entry, worktree: undefined } : entry,
+                ),
+              }
+            : run,
+        ),
+      )
+    },
+    [runs],
+  )
+
+  const sweepCopies = useCallback(
+    async (all = false) => {
+      try {
+        await local.sweepWorktrees(all)
+      } catch {
+        setActionError(t("Не удалось убрать копии"))
+      }
+      await refreshCopies()
+    },
+    [refreshCopies],
+  )
+
+  const dismissCopies = useCallback(() => setStaleCopies([]), [])
 
   useEffect(() => {
     try {
@@ -1483,6 +1631,16 @@ export function useStudio() {
     stopRun,
     clearRun,
     keepRun,
+    isolation,
+    setIsolation,
+    staleCopies,
+    refreshCopies,
+    revealCopy,
+    discardCopy,
+    sweepCopies,
+    dismissCopies,
+    caps,
+    refreshCaps,
     actionError,
     dismissError,
     bootstrap,

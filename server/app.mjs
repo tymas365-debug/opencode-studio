@@ -5,9 +5,9 @@ import { randomBytes } from "node:crypto"
 import { opencodeProxy } from "./opencode-proxy.mjs"
 import { localApi } from "./app-control.mjs"
 import { voiceApi } from "./voice.mjs"
+import { startScheduler } from "./schedule.mjs"
 
-export const MIME = {
-  ".html": "text/html; charset=utf-8",
+export const MIME = {  ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
@@ -24,6 +24,68 @@ export const MIME = {
  * OpenCode bridge and the built interface. Shared by the CLI entry point and
  * the Electron shell, so both serve exactly the same app.
  */
+/**
+ * The notepad as a page of its own, for the "open in a separate window" button.
+ * Same origin as the app, so it reads and writes the same local record; the
+ * page is intentionally tiny and has no build step.
+ */
+const NOTE_HTML = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Блокнот — OpenCode Studio</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #0d0b13; color: #f5f3f9; }
+  body { display: flex; flex-direction: column; font-family: "Cascadia Mono", Consolas, monospace; }
+  textarea { flex: 1; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none;
+             background: transparent; color: inherit; font: inherit; font-size: 12.5px; line-height: 1.65;
+             padding: 12px 14px; }
+  textarea::placeholder { color: #807a8d; }
+  footer { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px;
+           border-top: 1px solid rgba(255,255,255,0.09); font-size: 10.5px; letter-spacing: .08em;
+           text-transform: uppercase; color: #807a8d; }
+  footer .saved { color: #34d399; opacity: 0; transition: opacity .2s; }
+  footer .saved.on { opacity: 1; }
+</style>
+</head>
+<body>
+<textarea id="text" spellcheck="false" aria-label="Текст заметки" placeholder="Здесь можно писать: ссылки, пути, что не забыть."></textarea>
+<footer><span>блокнот · сохраняется само</span><span class="saved" id="saved">сохранено</span><span id="count">0</span></footer>
+<script>
+  var KEY = "ocstudio.note";
+  var area = document.getElementById("text");
+  var count = document.getElementById("count");
+  var saved = document.getElementById("saved");
+  function read() {
+    try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function paint() { count.textContent = area.value.length; }
+  function save() {
+    var state = read();
+    state.text = area.value;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    saved.classList.add("on");
+    setTimeout(function () { saved.classList.remove("on"); }, 900);
+  }
+  var initial = read();
+  area.value = typeof initial.text === "string" ? initial.text : "";
+  paint();
+  area.addEventListener("input", function () { paint(); save(); });
+  window.addEventListener("storage", function (event) {
+    if (event.key !== KEY || !event.newValue) return;
+    try {
+      var next = JSON.parse(event.newValue);
+      if (typeof next.text === "string" && next.text !== area.value) area.value = next.text;
+      paint();
+    } catch (e) {}
+  });
+  area.focus();
+</script>
+</body>
+</html>`
+
 export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {}) {
   if (!root) throw new Error("createStudioServer needs a dist root")
   if (!fs.existsSync(path.join(root, "index.html"))) {
@@ -33,6 +95,8 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
   const bridge = opencodeProxy()
   const local = localApi()
   const voice = voiceApi()
+  // Recurring tasks belong to the app, not to a window: one timer per process.
+  const stopSchedule = startScheduler()
 
   // A per-run token stops other local processes and random web pages from driving
   // the bridge (browsers cannot read it because of the same-origin policy).
@@ -93,6 +157,15 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
 
   const server = http.createServer((req, res) => {
     if (!guard(req, res)) return
+    if ((req.url || "/").split("?")[0] === "/note") {
+      res.writeHead(200, {
+        "content-type": MIME[".html"],
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      })
+      res.end(NOTE_HTML)
+      return
+    }
     voice(req, res, () => {
       local(req, res, () => {
         bridge(req, res, () => serveStatic(req, res))
@@ -113,6 +186,9 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
           resolve({ port: actual, url: `http://${host === "0.0.0.0" ? "localhost" : host}:${actual}` })
         })
       }),
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () => new Promise((resolve) => {
+      stopSchedule()
+      server.close(() => resolve())
+    }),
   }
 }

@@ -40,6 +40,8 @@ export default defineConfig({
       STUDIO_UPDATE_FEED: "",
       // Keep the run's spend history away from the real %APPDATA% of the machine.
       STUDIO_DATA_DIR: path.join(os.tmpdir(), "ocstudio-tests"),
+      // The copies a run makes must not land in the real per-user folder either.
+      STUDIO_RUNS_DIR: path.join(os.tmpdir(), "ocstudio-test-runs"),
     },
   },
 })

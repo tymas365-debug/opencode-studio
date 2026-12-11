@@ -6,6 +6,7 @@ import { blobToWav } from "../lib/audio"
 import { onSkillQueued, takeQueuedSkill } from "../lib/skillQueue"
 import { onCompose, takeCompose } from "../lib/composeQueue"
 import { getActivePane, setActivePane } from "../lib/activePane"
+import { onDictationRequest, takeDictationRequest } from "../lib/dictationQueue"
 import { AttachMenu } from "./AttachMenu"
 import { AgentPicker, ModelPicker } from "./Pickers"
 import { t } from "../lib/i18n"
@@ -275,6 +276,12 @@ export function Composer({
         controls.current.toggle()
         return
       }
+      // Same key as the global one, for the browser build and for a focused window.
+      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === "Space") {
+        event.preventDefault()
+        controls.current.toggle()
+        return
+      }
       if (event.key === "Escape" && dictation === "recording") {
         event.preventDefault()
         controls.current.cancel()
@@ -283,6 +290,15 @@ export function Composer({
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [dictation, pane])
+
+  // The global key is registered by the shell and arrives as a request; a
+  // request that came before this composer mounted is still honoured once.
+  useEffect(() => {
+    const run = () => controls.current.toggle()
+    const off = onDictationRequest(run)
+    if (takeDictationRequest()) run()
+    return off
+  }, [])
 
   useEffect(
     () => () => {
@@ -448,7 +464,7 @@ export function Composer({
             onClick={() => (dictation === "idle" ? void start() : stop())}
             disabled={disabled || dictation === "starting" || dictation === "transcribing"}
             aria-label={dictation === "recording" ? t("Остановить запись") : t("Набрать текст голосом")}
-            title={t("Голосовой ввод · Ctrl+Shift+M")}
+            title={t("Голосовой ввод · Ctrl+Shift+M или Ctrl+Alt+Space")}
             className={`relative flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] transition-colors ${
               dictation === "recording"
                 ? "border-bad/50 bg-bad/15 text-bad"
@@ -481,15 +497,27 @@ export function Composer({
           <span className="ml-auto hidden font-mono text-[10.5px] text-faint lg:block">
             {t(" Enter — отправить · Shift+Enter — строка ")}</span>
           {busy ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="flex size-8 items-center justify-center rounded-lg border border-bad/40 bg-bad/15 text-bad transition-colors hover:bg-bad/25"
-              aria-label={t("Остановить")}
-              title={t("Остановить выполнение")}
-            >
-              <Square size={12} fill="currentColor" />
-            </button>
+            <span className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={submit}
+                disabled={(!value.trim() && attachments.length === 0) || disabled}
+                aria-label={t("В очередь")}
+                title={t("Отправить в текущий ход: сообщение встанет в очередь")}
+                className="flex size-8 items-center justify-center rounded-lg border border-accent/40 bg-accent/10 text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Send size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={onStop}
+                className="flex size-8 items-center justify-center rounded-lg border border-bad/40 bg-bad/15 text-bad transition-colors hover:bg-bad/25"
+                aria-label={t("Остановить")}
+                title={t("Остановить выполнение")}
+              >
+                <Square size={12} fill="currentColor" />
+              </button>
+            </span>
           ) : (
             <button
               type="button"

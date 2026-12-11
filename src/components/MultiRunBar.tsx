@@ -1,9 +1,17 @@
-import { Check, Columns3, ExternalLink, Square, X } from "lucide-react"
+import { Check, Columns3, ExternalLink, FileInput, FolderOpen, Square, Trash2, X } from "lucide-react"
 import type { RunGroup, SessionActivity, SessionInfo } from "../lib/types"
 import { compact, elapsed, money } from "../lib/format"
 import { useTicker } from "../hooks/useTicker"
-import { t } from "../lib/i18n"
+import { plural, t } from "../lib/i18n"
 
+
+/** How the copy was made, in the words the dialog uses. */
+const copyLabel = (mode: "worktree" | "worktree+overlay" | "copy") =>
+  mode === "copy"
+    ? t("копия папки")
+    : mode === "worktree+overlay"
+      ? t("ворктри со снимком ваших правок")
+      : t("ворктри")
 
 export function MultiRunBar({
   runs,
@@ -14,6 +22,9 @@ export function MultiRunBar({
   onStop,
   onClear,
   onKeep,
+  onRevealCopy,
+  onDiscardCopy,
+  onTakeChanges,
 }: {
   runs: RunGroup[]
   sessions: SessionInfo[]
@@ -23,6 +34,9 @@ export function MultiRunBar({
   onStop: (runID: string) => void
   onClear: (runID: string) => void
   onKeep: (runID: string, sessionID: string) => void
+  onRevealCopy: (worktreeID: string) => void
+  onDiscardCopy: (runID: string, sessionID: string) => void
+  onTakeChanges: (runID: string, sessionID: string) => void
 }) {
   const busy = runs.some((run) =>
     run.items.some((item) => {
@@ -50,6 +64,7 @@ export function MultiRunBar({
         const ranked = rows.filter((row) => row.done && !row.failed).sort((a, b) => a.spent - b.spent)
         const fastest = ranked[0]?.item.sessionID ?? null
         const allDone = finished === rows.length && rows.length > 0
+        const copies = run.items.filter((item) => item.worktree).length
 
         return (
           <div key={run.id} className="overflow-hidden rounded-xl border border-line bg-white/[0.02]">
@@ -61,6 +76,14 @@ export function MultiRunBar({
               <span className="min-w-0 flex-1 truncate text-[11.5px] text-text/75" title={run.prompt}>
                 {run.prompt}
               </span>
+              {copies > 0 && (
+                <span
+                  className="shrink-0 rounded border border-line px-1 font-mono text-[10px] text-faint"
+                  title={t("каждая модель работает в своей копии папки")}
+                >
+                  {copies} {plural(copies, ["копия", "копии", "копий"], ["copy", "copies"])}
+                </span>
+              )}
               <span className="shrink-0 font-mono text-[10.5px] text-faint">
                 {finished}/{rows.length}
               </span>
@@ -88,6 +111,7 @@ export function MultiRunBar({
               {rows.map(({ item, entry, session, working, failed, done }) => {
                 const kept = run.kept === item.sessionID
                 const best = allDone && fastest === item.sessionID && rows.length > 1
+                const pending = item.sessionID.startsWith("pending-")
                 return (
                   <div key={item.sessionID} className={`flex items-center gap-2 px-3 py-1.5 ${kept ? "bg-ok/[0.06]" : ""}`}>
                     <span
@@ -133,27 +157,66 @@ export function MultiRunBar({
                     <span className="w-[52px] shrink-0 text-right font-mono text-[10px] text-faint">
                       {priced && session && (session.cost ?? 0) > 0 ? money(session.cost) : priced ? "—" : ""}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onKeep(run.id, item.sessionID)}
-                      aria-pressed={kept}
-                      aria-label={t("Оставить эту сессию")}
-                      title={t("Оставить эту сессию")}
-                      className={`grid size-6 shrink-0 place-items-center rounded transition-colors ${
-                        kept ? "text-ok" : "text-faint hover:text-ok"
-                      }`}
-                    >
-                      <Check size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpen(item.sessionID)}
-                      aria-label={t("Открыть сессию прогона")}
-                      title={t("Открыть сессию")}
-                      className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-text"
-                    >
-                      <ExternalLink size={10} />
-                    </button>
+                    {!pending && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onKeep(run.id, item.sessionID)}
+                          aria-pressed={kept}
+                          aria-label={t("Оставить эту сессию")}
+                          title={t("Оставить эту сессию")}
+                          className={`grid size-6 shrink-0 place-items-center rounded transition-colors ${
+                            kept ? "text-ok" : "text-faint hover:text-ok"
+                          }`}
+                        >
+                          <Check size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpen(item.sessionID)}
+                          aria-label={t("Открыть сессию прогона")}
+                          title={t("Открыть сессию")}
+                          className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-text"
+                        >
+                          <ExternalLink size={10} />
+                        </button>
+                      </>
+                    )}
+                    {item.worktree && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onRevealCopy(item.worktree!.id)}
+                          aria-label={t("Открыть папку копии")}
+                          title={`${item.worktree.path} — ${copyLabel(item.worktree.mode)}`}
+                          className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-text"
+                        >
+                          <FolderOpen size={10} />
+                        </button>
+                        {!pending && (
+                          <button
+                            type="button"
+                            onClick={() => onDiscardCopy(run.id, item.sessionID)}
+                            aria-label={t("Удалить копию")}
+                            title={t("Удалить копию вместе с правками агента")}
+                            className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-bad"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        )}
+                        {!pending && (
+                          <button
+                            type="button"
+                            onClick={() => onTakeChanges(run.id, item.sessionID)}
+                            aria-label={t("Взять изменения из копии")}
+                            title={t("Показать, что изменилось, и перенести в проект")}
+                            className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-accent"
+                          >
+                            <FileInput size={10} />
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 )
               })}

@@ -10,12 +10,14 @@ interface MultiRunDialogProps {
   open: boolean
   onClose: () => void
   models: ModelInfo[]
+  isolation: boolean
+  onIsolation: (value: boolean) => void
   onStart: (input: { prompt: string; models: { id: string; providerID: string; label: string }[] }) => void
 }
 
 const MAX = 3
 
-export function MultiRunDialog({ open, onClose, models, onStart }: MultiRunDialogProps) {
+export function MultiRunDialog({ open, onClose, models, isolation, onIsolation, onStart }: MultiRunDialogProps) {
   const [prompt, setPrompt] = useState("")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string[]>([])
@@ -71,7 +73,7 @@ export function MultiRunDialog({ open, onClose, models, onStart }: MultiRunDialo
       footer={
         <div className="mt-4 flex items-center gap-2">
           <span className="min-w-0 flex-1 font-mono text-[10.5px] text-faint">
-            {t("каждая модель получит отдельную сессию")}
+            {isolation ? t("каждая модель получит сессию в своей копии") : t("каждая модель получит отдельную сессию")}
           </span>
           <button
             type="button"
@@ -101,6 +103,30 @@ export function MultiRunDialog({ open, onClose, models, onStart }: MultiRunDialo
         placeholder={t("Задача, которую получат все выбранные модели")}
         className="w-full shrink-0 resize-none rounded-xl border border-line-field bg-white/[0.04] px-3 py-2.5 text-[12.5px] leading-relaxed text-text outline-none transition-colors placeholder:text-faint focus:border-accent/60"
       />
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={isolation}
+        onClick={() => onIsolation(!isolation)}
+        className="mt-3 flex w-full shrink-0 items-center gap-2.5 rounded-xl border border-line px-3 py-2 text-left transition-colors hover:border-white/20"
+      >
+        <span
+          className={`grid size-4 shrink-0 place-items-center rounded border ${
+            isolation ? "border-accent/60 bg-accent/20 text-accent" : "border-line text-transparent"
+          }`}
+        >
+          <Check size={10} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12px] text-text/85">{t("каждая модель в своей копии проекта")}</span>
+          <span className="mt-0.5 block font-mono text-[10px] leading-relaxed text-faint">
+            {isolation
+              ? t("копия проекта на модель: ворктри или снимок с незакоммиченными правками")
+              : t("все модели пишут в одну папку и могут затереть правки друг друга")}
+          </span>
+        </span>
+      </button>
 
       <div className="mt-3 flex shrink-0 items-center gap-2">
         <label className="group relative flex min-w-0 flex-1 items-center">

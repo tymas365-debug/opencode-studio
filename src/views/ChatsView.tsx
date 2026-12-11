@@ -851,6 +851,8 @@ export function ChatsView({
         open={runOpen}
         onClose={() => setRunOpen(false)}
         models={studio.models}
+        isolation={studio.isolation}
+        onIsolation={studio.setIsolation}
         onStart={(input) => void studio.startRun(input)}
       />
 

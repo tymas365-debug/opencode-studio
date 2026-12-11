@@ -23,15 +23,57 @@ export class ApiError extends Error {
   }
 }
 
+/** The last failures, kept so the diagnostics screen can show what the service refused. */
+export interface ApiFailure {
+  path: string
+  status: number
+  message: string
+  at: number
+}
+
+const FAILURE_LIMIT = 20
+let failures: ApiFailure[] = []
+const failureListeners = new Set<() => void>()
+
+export function apiFailures(): ApiFailure[] {
+  return failures
+}
+
+export function clearApiFailures(): void {
+  failures = []
+  for (const listener of failureListeners) listener()
+}
+
+export function subscribeApiFailures(listener: () => void): () => void {
+  failureListeners.add(listener)
+  return () => {
+    failureListeners.delete(listener)
+  }
+}
+
+function recordFailure(path: string, status: number, message: string): void {
+  const entry: ApiFailure = { path, status, message: String(message || "").slice(0, 300), at: Date.now() }
+  // The same route failing on every poll must not push out everything else.
+  const rest = failures.filter((item) => !(item.path === entry.path && item.status === entry.status))
+  failures = [entry, ...rest].slice(0, FAILURE_LIMIT)
+  for (const listener of failureListeners) listener()
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      ...studioHeaders(),
-      ...(init?.body ? { "content-type": "application/json" } : {}),
-      ...init?.headers,
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: {
+        ...studioHeaders(),
+        ...(init?.body ? { "content-type": "application/json" } : {}),
+        ...init?.headers,
+      },
+    })
+  } catch (error) {
+    recordFailure(path, 0, error instanceof Error ? error.message : String(error))
+    throw error
+  }
   const text = await response.text()
   if (!response.ok) {
     let message = text
@@ -41,6 +83,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* keep raw */
     }
+    recordFailure(path, response.status, message || `HTTP ${response.status}`)
     throw new ApiError(response.status, message || `HTTP ${response.status}`)
   }
   if (!text) return undefined as T
@@ -168,14 +211,17 @@ export const api = {
       body: JSON.stringify(message?.trim() ? { decision, message: message.trim() } : { decision }),
     }),
   pendingPermissions: () => request<PermissionRequestList>("/api/permission/request"),
-  forms: () => request<{ data: FormInfo[] }>("/api/form"),
-  replyForm: (sessionID: string, formID: string, answer: FormAnswer) =>
+  forms: () => request<{ data: FormInfo[] }>("/api/form"),  replyForm: (sessionID: string, formID: string, answer: FormAnswer) =>
     request<unknown>(`/api/session/${sessionID}/form/${formID}/reply`, {
       method: "POST",
       body: JSON.stringify({ answer }),
     }),
   cancelForm: (sessionID: string, formID: string) =>
     request<unknown>(`/api/session/${sessionID}/form/${formID}`, { method: "DELETE" }),
+  /** MCP servers the agent can call, with the service's own connection status. */
+  mcp: () =>
+    request<{ data: { name: string; status?: { status?: string }; title?: string }[] }>("/api/mcp"),
+  plugins: () => request<{ data: { id: string; source?: { type?: string } }[] }>("/api/plugin"),
   synthetic: (sessionID: string, text: string, metadata?: Record<string, unknown>) =>
     request<unknown>(`/api/session/${sessionID}/synthetic`, {
       method: "POST",

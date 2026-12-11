@@ -6,12 +6,23 @@ import {
   ExternalLink,
   GitPullRequest,
   Loader2,
+  Play,
   RefreshCw,
   Send,
+  Sparkles,
+  Terminal,
   GitBranch,
 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
-import { local, type GithubCheck, type GithubPull, type GithubStatus } from "../lib/local"
+import {
+  local,
+  type CheckResult,
+  type CheckScript,
+  type GitChanges,
+  type GithubCheck,
+  type GithubPull,
+  type GithubStatus,
+} from "../lib/local"
 import { relativeTime } from "../lib/format"
 import { t } from "../lib/i18n"
 
@@ -68,6 +79,13 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const [body, setBody] = useState("")
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<{ ok: boolean; url?: string | null; error?: string } | null>(null)
+  const [changes, setChanges] = useState<GitChanges | null>(null)
+  const [message, setMessage] = useState("")
+  const [gitBusy, setGitBusy] = useState(false)
+  const [gitNote, setGitNote] = useState<string | null>(null)
+  const [checks, setChecks] = useState<CheckScript[]>([])
+  const [running, setRunning] = useState<string | null>(null)
+  const [checkResult, setCheckResult] = useState<{ name: string; result: CheckResult } | null>(null)
 
   const load = useCallback(async () => {
     if (!cwd) return
@@ -76,6 +94,10 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
     try {
       const next = await local.githubStatus(cwd)
       setStatus(next)
+      // Both blocks work without gh: plain git and npm in the folder.
+      setChanges(await local.gitChanges(cwd).catch(() => null))
+      const found = await local.checks(cwd).catch(() => null)
+      setChecks(found?.checks ?? [])
       if (next.installed && next.authenticated && next.repo) {
         const list = await local.githubPulls(cwd)
         setPulls(list.pulls ?? [])
@@ -305,7 +327,177 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
           </div>
         )}
 
+        {changes?.ok && (!changes.clean || (changes.ahead ?? 0) > 0) && (
+          <div className="mt-4 rounded-xl border border-line bg-white/[0.02] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="eyebrow">{t("изменения в проекте")}</span>
+              <span className="font-mono text-[10.5px] text-faint">
+                {changes.branch}
+                {changes.upstream ? ` → ${changes.upstream}` : ` · ${t("ветка без upstream")}`}
+                {(changes.ahead ?? 0) > 0 ? ` · ${t("впереди {n}", { n: changes.ahead ?? 0 })}` : ""}
+              </span>
+            </div>
+
+            <details className="mt-2">
+              <summary className="cursor-pointer font-mono text-[10.5px] text-faint">
+                {changes.files?.length ? `${t("файлов")}: ${changes.files.length}` : t("рабочая копия чистая")}
+              </summary>
+              <ul className="mt-1 max-h-32 overflow-auto">
+                {(changes.files ?? []).map((file) => (
+                  <li key={file.path} className="flex items-baseline gap-2 font-mono text-[10.5px] text-muted">
+                    <span className="w-4 shrink-0 text-faint">{file.code}</span>
+                    <span className="truncate">{file.path}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                placeholder={t("Сообщение коммита")}
+                aria-label={t("Сообщение коммита")}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-black/20 px-2 text-[11.5px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent/60"
+              />
+              <button
+                type="button"
+                disabled={gitBusy || !message.trim() || Boolean(changes.clean)}
+                onClick={async () => {
+                  setGitBusy(true)
+                  setGitNote(null)
+                  try {
+                    const result = await local.gitCommit(cwd, message.trim())
+                    setGitNote(result.ok ? t("закоммичено") : result.output || t("коммит не прошёл"))
+                    if (result.ok) setMessage("")
+                    await load()
+                  } catch {
+                    setGitNote(t("коммит не прошёл"))
+                  } finally {
+                    setGitBusy(false)
+                  }
+                }}
+                className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+              >
+                {t("Закоммитить")}
+              </button>
+              <button
+                type="button"
+                disabled={gitBusy}
+                onClick={async () => {
+                  setGitBusy(true)
+                  setGitNote(null)
+                  try {
+                    const result = await local.gitPush(cwd)
+                    setGitNote(result.ok ? t("отправлено") : result.output || t("push не прошёл"))
+                    await load()
+                  } catch {
+                    setGitNote(t("push не прошёл"))
+                  } finally {
+                    setGitBusy(false)
+                  }
+                }}
+                className="h-8 shrink-0 rounded-lg border border-line px-3 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+              >
+                {t("Отправить")}
+              </button>
+            </div>
+            {gitNote && <p className="mt-2 whitespace-pre-wrap font-mono text-[10px] text-faint">{gitNote}</p>}
+          </div>
+        )}
+
         {error && <p className="mt-3 font-mono text-[11px] text-bad">{error}</p>}
+      </section>
+
+      <section className="glass mt-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="eyebrow flex items-center gap-2">
+            <Terminal size={12} />
+            {t("локальные проверки")}
+          </div>
+          <span className="font-mono text-[10.5px] text-faint">
+            {checks.length > 0 ? t("из package.json этого проекта") : t("скриптов не найдено")}
+          </span>
+        </div>
+
+        {checks.length === 0 && (
+          <p className="mt-2 text-[11.5px] leading-relaxed text-faint">
+            {t("В этой папке нет package.json со скриптами test, lint, typecheck, check или build.")}
+          </p>
+        )}
+
+        {checks.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {checks.map((check) => (
+              <button
+                key={check.name}
+                type="button"
+                disabled={running !== null}
+                title={check.script}
+                onClick={async () => {
+                  setRunning(check.name)
+                  setCheckResult(null)
+                  try {
+                    const result = await local.runCheck(cwd, check.name)
+                    setCheckResult({ name: check.name, result })
+                  } catch {
+                    setCheckResult({ name: check.name, result: { ok: false, error: "run-failed" } })
+                  } finally {
+                    setRunning(null)
+                  }
+                }}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 font-mono text-[11.5px] transition-colors ${
+                  running === check.name
+                    ? "border-accent/45 bg-accent/10 text-accent"
+                    : "border-line bg-white/[0.04] text-muted hover:border-white/25 hover:text-text"
+                } disabled:opacity-50`}
+              >
+                {running === check.name ? <Loader2 size={11} className="animate-spin" /> : <Play size={10} />}
+                npm run {check.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {checkResult && (
+          <div className="mt-3 rounded-xl border border-line bg-black/25 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`font-mono text-[10.5px] uppercase tracking-[0.1em] ${
+                  checkResult.result.ok ? "text-ok" : "text-bad"
+                }`}
+              >
+                {checkResult.name} · {checkResult.result.ok ? t("прошло") : t("упало")}
+                {typeof checkResult.result.code === "number" && checkResult.result.code !== 0
+                  ? ` · код ${checkResult.result.code}`
+                  : ""}
+                {checkResult.result.ms ? ` · ${Math.round(checkResult.result.ms / 1000)} ${t("с")}` : ""}
+              </span>
+              {!checkResult.result.ok && checkResult.result.output && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSendToAgent(
+                      `${t("Проверка")} npm run ${checkResult.name} ${t("упала. Вывод:")}\n\n\`\`\`\n${checkResult.result.output?.slice(-2500)}\n\`\`\``,
+                    )
+                  }
+                  className="flex h-7 items-center gap-1 rounded-lg border border-accent/35 px-2 text-[10.5px] text-accent transition-colors hover:bg-accent/10"
+                >
+                  <Sparkles size={10} />
+                  {t("починить")}
+                </button>
+              )}
+            </div>
+            {checkResult.result.output && (
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-faint">
+                {checkResult.result.output}
+              </pre>
+            )}
+            {checkResult.result.error && (
+              <p className="mt-1 font-mono text-[10.5px] text-bad">{checkResult.result.error}</p>
+            )}
+          </div>
+        )}
       </section>
 
       {status?.authenticated && repo && (

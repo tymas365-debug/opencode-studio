@@ -6,8 +6,11 @@ import { t } from "./i18n"
 
 const AUTO_KEY = "ocstudio.autospeak"
 const ENGINE_KEY = "ocstudio.voiceEngine"
+const MODE_KEY = "ocstudio.speechMode"
 
 export type VoiceEngine = "piper" | "live" | "live-fallback"
+/** Read the whole answer, or the opening thought with a note that the rest is on screen. */
+export type SpeechMode = "full" | "summary"
 
 interface VoiceContextValue {
   /** A message is being read out loud right now. */
@@ -20,6 +23,9 @@ interface VoiceContextValue {
   /** Which narrator to use: local Piper, Gemini Live, or Live with Piper as a fallback. */
   engine: VoiceEngine
   setEngine: (value: VoiceEngine) => void
+  /** Full text or the gist; long technical answers are unreadable in full. */
+  mode: SpeechMode
+  setMode: (value: SpeechMode) => void
   error: string | null
   clearError: () => void
   speak: (text: string) => Promise<boolean>
@@ -56,6 +62,16 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     }
     return "live-fallback"
   })
+  const [mode, setModeState] = useState<SpeechMode>(() => {
+    try {
+      // Reading a two-thousand-word answer aloud is useless, so the gist wins by default.
+      return window.localStorage.getItem(MODE_KEY) === "full" ? "full" : "summary"
+    } catch {
+      return "summary"
+    }
+  })
+  const modeRef = useRef(mode)
+  modeRef.current = mode
 
   const audio = useRef<HTMLAudioElement | null>(null)
   const playbackDone = useRef<(() => void) | null>(null)
@@ -103,6 +119,23 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     void local.voiceStop().catch(() => undefined)
   }, [])
 
+  // Typing means the user is engaging with the screen: the reading stops instead
+  // of talking over them. Pausing a server-side stream is not possible, and a
+  // half-paused sentence is worse than a clean stop — the answer can be replayed.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!speakingRef.current) return
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable === true
+      if (!typing) return
+      if (event.key.length !== 1 && event.key !== "Backspace" && event.key !== "Delete" && event.key !== "Enter") return
+      void stop()
+    }
+    document.addEventListener("keydown", onKey, true)
+    return () => document.removeEventListener("keydown", onKey, true)
+  }, [stop])
+
   const play = useCallback(
     (url: string) =>
       new Promise<void>((resolve) => {
@@ -123,7 +156,14 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   const speak = useCallback(
     async (text: string) => {
-      const clean = speechText(text)
+      // The server owns the "read only the summary" rule: it strips code and
+      // tables. The closing phrase is ours, because the interface language is ours.
+      const prepared = await local
+        .voicePrepare(text, modeRef.current)
+        .catch(() => null)
+      const clean = speechText(
+        prepared ? `${prepared.text}${prepared.truncated ? ` ${t("Дальше на экране.")}` : ""}` : text,
+      )
       const chunks = speechChunks(clean)
       if (!chunks.length) return false
 
@@ -221,11 +261,25 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     [stop],
   )
 
+  const setMode = useCallback(
+    (value: SpeechMode) => {
+      setModeState(value)
+      try {
+        window.localStorage.setItem(MODE_KEY, value)
+      } catch {
+        /* private mode */
+      }
+      // The rule changes what gets said, so a sentence already playing is stale.
+      void stop()
+    },
+    [stop],
+  )
+
   const clearError = useCallback(() => setError(null), [])
 
   return (
     <VoiceContext.Provider
-      value={{ speaking, spoken, auto, setAuto, engine, setEngine, error, clearError, speak, announce, stop }}
+      value={{ speaking, spoken, auto, setAuto, engine, setEngine, mode, setMode, error, clearError, speak, announce, stop }}
     >
       {children}
     </VoiceContext.Provider>

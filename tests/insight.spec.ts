@@ -158,15 +158,19 @@ test.describe("attention and insight", () => {
   test("the GitHub view is reachable and explains the auth state", async ({ page }) => {
     await primeStorage(page, { "ocstudio.lang": "en" })
     await page.goto("/")
-    // GitHub moved out of the rail: it lives behind the admin gate now.
-    await page.getByRole("button", { name: "Settings" }).click()
-    await page.locator('button[aria-label="Admin panel"]').click()
-    await page.getByLabel("PIN").first().fill("test-4242")
-    await page.getByRole("button", { name: "Unlock" }).click()
-    await page.getByRole("button", { name: "Open GitHub" }).click()
+    // GitHub is a section of its own: no PIN, no detour through settings.
+    await page.locator('nav button[aria-label="GitHub"]').click()
     await expect(page.getByRole("heading", { name: "GitHub" })).toBeVisible()
     // The folder picker is always there; the status line depends on this machine.
     await expect(page.getByRole("textbox", { name: "Repository folder" })).toBeVisible()
+
+    // And the admin panel keeps its own job: the update feed, no GitHub detour.
+    await page.locator('nav button[aria-label="Settings"]').click()
+    await page.locator('button[aria-label="Admin panel"]').click()
+    await page.getByLabel("PIN").first().fill("test-4242")
+    await page.getByRole("button", { name: "Unlock" }).click()
+    await expect(page.getByText("update feed", { exact: false }).first()).toBeVisible()
+    await expect(page.getByRole("button", { name: "Open GitHub" })).toHaveCount(0)
   })
 
   test("a session goal starts, persists, pauses and clears", async ({ page }) => {
@@ -188,7 +192,8 @@ test.describe("attention and insight", () => {
     await expect(dialog).toBeHidden()
 
     await expect(page.getByText("the test suite is green")).toBeVisible()
-    await expect(page.getByText("1/5")).toBeVisible()
+    // Scoped by label: message text from the live session may also contain "1/5".
+    await expect(page.getByLabel("Turns 1 of 5")).toBeVisible()
 
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ocstudio.goals") || "{}"))
     expect(Object.values(saved).some((goal) => goal.text === "the test suite is green")).toBe(true)

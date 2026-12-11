@@ -1,4 +1,4 @@
-import { Plus, Search } from "lucide-react"
+import { NotebookPen, Plus, Search } from "lucide-react"
 import type { Connection } from "../lib/types"
 import { t, useLang } from "../lib/i18n"
 import { shortcut } from "../lib/keys"
@@ -17,6 +17,7 @@ interface HeaderProps {
   actionLabel?: string
   onAction?: () => void
   onPalette?: () => void
+  onNote?: () => void
   children?: React.ReactNode
 }
 
@@ -45,6 +46,7 @@ export function Header({
   actionLabel,
   onAction,
   onPalette,
+  onNote,
   children,
 }: HeaderProps) {
   useLang()
@@ -86,11 +88,22 @@ export function Header({
             </button>
           </label>
         )}
+        {onNote && (
+          <button
+            type="button"
+            onClick={onNote}
+            title={t("Блокнот · {key}", { key: shortcut("Alt+N") })}
+            aria-label={t("Блокнот")}
+            className="grid size-9 place-items-center rounded-xl border border-line bg-white/[0.04] text-muted transition-colors hover:border-white/25 hover:text-text"
+          >
+            <NotebookPen size={15} />
+          </button>
+        )}
+
         <span
           role="status"
           className={`hidden h-9 items-center gap-1.5 rounded-xl border border-line bg-white/[0.03] px-2.5 font-mono text-[11px] uppercase tracking-[0.14em] md:flex ${status.tone}`}
-        >
-          <span aria-hidden="true" className={`size-1.5 rounded-full ${status.dot}`} />
+        >          <span aria-hidden="true" className={`size-1.5 rounded-full ${status.dot}`} />
           {status.label}
           <span className="sr-only">{t("Сервис OpenCode: {status}", { status: connection })}</span>
         </span>

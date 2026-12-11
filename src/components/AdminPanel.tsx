@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
-import { Download, GitPullRequest, Lock, RefreshCw, ShieldCheck } from "lucide-react"
-import { local, type UpdateInfo } from "../lib/local"
+import { Lock, ShieldCheck } from "lucide-react"
+import { local } from "../lib/local"
 import { t } from "../lib/i18n"
 import { Overlay } from "./Overlay"
 
@@ -12,18 +12,15 @@ const LOCK_MS = 10 * 60 * 1000
 interface AdminPanelProps {
   open: boolean
   onClose: () => void
-  /** GitHub lives in the admin area instead of the main rail. */
-  onOpenGithub?: () => void
 }
 
 /** Hidden settings area: unlock with the admin PIN, manage the update feed. */
-export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
+export function AdminPanel({ open, onClose }: AdminPanelProps) {
   const [pin, setPin] = useState("")
   const [attempts, setAttempts] = useState(() => Number(window.localStorage.getItem(ATTEMPTS_KEY) || 0))
   const [lockedUntil, setLockedUntil] = useState(() => Number(window.localStorage.getItem(LOCK_KEY) || 0))
   const [token, setToken] = useState<string | null>(null)
   const [feed, setFeed] = useState("")
-  const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -66,11 +63,8 @@ export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
     if (!open) return
     void local
       .update()
-      .then((info) => {
-        setUpdate(info)
-        setFeed(info.feed ?? "")
-      })
-      .catch(() => setUpdate(null))
+      .then((info) => setFeed(info.feed ?? ""))
+      .catch(() => undefined)
   }, [open, token])
 
   const unlock = async () => {
@@ -119,7 +113,6 @@ export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
       setFeed(result.feed)
       setSaved(true)
       window.setTimeout(() => setSaved(false), 1600)
-      setUpdate(await local.update())
     } catch {
       setError(t("Не удалось сохранить фид"))
     } finally {
@@ -185,23 +178,9 @@ export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
             {t("Доступ открыт")}
           </div>
 
-          {onOpenGithub && (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenGithub()
-                onClose()
-              }}
-              className="mt-3 flex h-8 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:text-text"
-            >
-              <GitPullRequest size={12} />
-              {t("Открыть GitHub")}
-            </button>
-          )}
-
           <div className="mt-4 eyebrow">{t("Фид обновлений")}</div>
           <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-            {t("Манифест update.json на любом статическом хостинге. Пользователи видят только статус обновлений.")}
+            {t("Манифест update.json на любом статическом хостинге. Статус и кнопка проверки — в разделе «Обновления» настроек.")}
           </p>
           <div className="mt-2 flex items-center gap-2">
             <input
@@ -220,39 +199,6 @@ export function AdminPanel({ open, onClose, onOpenGithub }: AdminPanelProps) {
             >
               {saved ? t("Сохранено") : t("Сохранить")}
             </button>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2">
-            <span className="min-w-0 flex-1 text-[11.5px] text-muted">
-              {!update
-                ? t("не проверялись")
-                : update.error
-                  ? t("ошибка: {error}", { error: update.error })
-                  : !update.configured
-                    ? t("Фид не задан — обновления не проверяются.")
-                    : update.available
-                      ? t("доступна {version}", { version: update.latest ?? "" })
-                      : t("последняя версия ({version})", { version: update.current })}
-            </span>
-            <button
-              type="button"
-              onClick={() => void local.update().then(setUpdate).catch(() => setUpdate(null))}
-              className="flex h-7 items-center gap-1 rounded-lg border border-line px-2 text-[11px] text-muted transition-colors hover:text-text"
-            >
-              <RefreshCw size={11} />
-              {t("Проверить обновления")}
-            </button>
-            {update?.available && update.url && (
-              <a
-                href={update.url}
-                target="_blank"
-                rel="noreferrer"
-                className="flex h-7 items-center gap-1 rounded-lg border border-accent/35 px-2 text-[11px] text-accent transition-colors hover:bg-accent/10"
-              >
-                <Download size={11} />
-                {t("скачать")}
-              </a>
-            )}
           </div>
 
           <div className="mt-4 flex items-center justify-between">

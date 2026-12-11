@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, session, shell } from "electron"
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, globalShortcut, ipcMain, nativeImage, session, shell } from "electron"
 import net from "node:net"
 import fs from "node:fs"
 import path from "node:path"
@@ -9,6 +9,7 @@ let window = null
 let studio = null
 let tray = null
 let attention = 0
+let noteWindow = null
 
 // A finished turn should be able to chime even before the user has clicked anything.
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required")
@@ -80,6 +81,10 @@ if (!app.requestSingleInstanceLock()) {
       ? path.join(process.resourcesPath, "win-window.ps1")
       : path.join(app.getAppPath(), "server", "win-window.ps1")
     process.env.STUDIO_VERSION = app.getVersion()
+    // The release notes travel with the app so "what changed" needs no network.
+    process.env.STUDIO_CHANGELOG = app.isPackaged
+      ? path.join(process.resourcesPath, "release-notes.md")
+      : path.join(app.getAppPath(), "RELEASE-NOTES.md")
 
     // The interface lives on http://127.0.0.1, so the microphone prompt is granted
     // for the app itself instead of the browser profile.
@@ -111,6 +116,37 @@ if (!app.requestSingleInstanceLock()) {
 
     ipcMain.on("studio:badge", (_event, count) => setAttention(count))
 
+    // The notepad can leave the app window: a small always-on-top window that
+    // reads the same storage because it is served from the same origin.
+    ipcMain.on("studio:note:open", () => openNoteWindow())
+
+    // Push-to-talk: the key must work while the window is hidden, so the shell
+    // owns it and only forwards the press. The renderer decides what to do.
+    let pushToTalk = null
+    ipcMain.handle("studio:ptt:register", (event, accelerator) => {
+      const value = String(accelerator || "").trim()
+      if (pushToTalk) {
+        try {
+          globalShortcut.unregister(pushToTalk)
+        } catch {
+          /* the key was already released by the system */
+        }
+        pushToTalk = null
+      }
+      if (!value) return { ok: true, accelerator: "" }
+      try {
+        const taken = globalShortcut.register(value, () => {
+          showWindow()
+          if (window && !window.isDestroyed()) window.webContents.send("studio:ptt")
+        })
+        if (!taken) return { ok: false, accelerator: value, error: "shortcut-taken" }
+        pushToTalk = value
+        return { ok: true, accelerator: value }
+      } catch (error) {
+        return { ok: false, accelerator: value, error: error?.message || "shortcut-failed" }
+      }
+    })
+
     try {
       studio = await startServer()
     } catch (error) {
@@ -124,6 +160,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("window-all-closed", () => app.quit())
   app.on("before-quit", () => {
+    globalShortcut.unregisterAll()
     if (studio) void studio.close()
     studio = null
   })
@@ -174,8 +211,55 @@ function saveBounds(win) {
   }
 }
 
-function createWindow(url) {
-  const saved = readBounds()
+function noteBoundsFile() {
+  return path.join(app.getPath("userData"), "note-window.json")
+}
+
+function openNoteWindow() {
+  if (!studio) return
+  if (noteWindow && !noteWindow.isDestroyed()) {
+    noteWindow.show()
+    noteWindow.focus()
+    return
+  }
+  let saved = null
+  try {
+    saved = JSON.parse(fs.readFileSync(noteBoundsFile(), "utf8"))
+  } catch {
+    saved = null
+  }
+  noteWindow = new BrowserWindow({
+    width: Number(saved?.width) || 460,
+    height: Number(saved?.height) || 560,
+    x: Number.isFinite(saved?.x) ? saved.x : undefined,
+    y: Number.isFinite(saved?.y) ? saved.y : undefined,
+    minWidth: 280,
+    minHeight: 220,
+    title: "Блокнот — OpenCode Studio",
+    backgroundColor: "#0d0b13",
+    autoHideMenuBar: true,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  // "floating" keeps it above ordinary windows without fighting full-screen games.
+  noteWindow.setAlwaysOnTop(true, "floating")
+  noteWindow.once("ready-to-show", () => noteWindow?.show())
+  noteWindow.on("close", () => {
+    if (!noteWindow || noteWindow.isDestroyed()) return
+    try {
+      fs.writeFileSync(noteBoundsFile(), JSON.stringify(noteWindow.getNormalBounds()), "utf8")
+    } catch {
+      /* a lost geometry is not worth a crash */
+    }
+  })
+  noteWindow.on("closed", () => {
+    noteWindow = null
+  })
+  void noteWindow.loadURL(`${studio.url}/note`)
+}
+
+function createWindow(url) {  const saved = readBounds()
   window = new BrowserWindow({
     width: saved?.width ?? 1440,
     height: saved?.height ?? 900,

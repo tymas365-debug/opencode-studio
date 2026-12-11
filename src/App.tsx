@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { Archive, ShieldQuestion, TriangleAlert, X, Sparkles } from "lucide-react"
+import { Archive, FileInput, ShieldQuestion, TriangleAlert, X, Sparkles } from "lucide-react"
 import { Aurora } from "./components/Aurora"
 import { Header } from "./components/Header"
 import { Rail, type ViewID } from "./components/Rail"
@@ -15,6 +15,8 @@ import { Onboarding } from "./components/Onboarding"
 import { local } from "./lib/local"
 import { ChatsView } from "./views/ChatsView"
 import { ModelsView } from "./views/ModelsView"
+import { MachineView } from "./views/MachineView"
+import { FilesView } from "./views/FilesView"
 import { OverviewView } from "./views/OverviewView"
 import { SettingsView } from "./views/SettingsView"
 import { SkillsView } from "./views/SkillsView"
@@ -26,8 +28,14 @@ import { queueSkill } from "./lib/skillQueue"
 import { queueCompose } from "./lib/composeQueue"
 import { useAutoDismiss } from "./lib/useAutoDismiss"
 import { t, useLang } from "./lib/i18n"
+import { capabilityList } from "./lib/caps"
+import { applyPushToTalk, pushToTalkEnabled, onPushToTalk } from "./lib/ptt"
+import { requestDictation } from "./lib/dictationQueue"
 import { CommandPalette } from "./components/CommandPalette"
 import { MultiRunBar } from "./components/MultiRunBar"
+import { ConfirmDialog } from "./components/ConfirmDialog"
+import { NotePad } from "./components/NotePad"
+import { ApplyCopyDialog } from "./components/ApplyCopyDialog"
 import { hasPricing } from "./lib/cost"
 import { useAttention } from "./hooks/useAttention"
 
@@ -55,43 +63,57 @@ const headers = (): Record<ViewIdKey, { index: string; eyebrow: string; title: s
     subtitle: t("Провайдеры и модели, подключённые в OpenCode. Выбранная модель применяется к активной сессии."),
     placeholder: t("Найти модель"),
   },
-  skills: {
-    index: "// 04",
-    eyebrow: t("скиллы"),
-    title: t("Скиллы"),
-    subtitle: t("Всё, что умеет установленный OpenCode: скиллы подключаются к следующему сообщению одним кликом."),
-    placeholder: t("Найти скилл"),
-  },
   usage: {
-    index: "// 05",
+    index: "// 06",
     eyebrow: t("расход"),
     title: t("Расход"),
     subtitle: t("Токены и кэш по каждой сессии. Если провайдер не выставляет цену, показываем объём, а не деньги."),
     placeholder: t("Поиск по сессиям"),
   },
+  machine: {
+    index: "// 04",
+    eyebrow: t("машина"),
+    title: t("Машина"),
+    subtitle: t("Видеопамять, модели Ollama и скорость моделей по вашим задачам: токены в секунду от первого до последнего."),
+    placeholder: t("Поиск"),
+  },
+  skills: {
+    index: "// 05",
+    eyebrow: t("скиллы"),
+    title: t("Скиллы"),
+    subtitle: t("Всё, что умеет установленный OpenCode: скиллы подключаются к следующему сообщению одним кликом."),
+    placeholder: t("Найти скилл"),
+  },
+  files: {
+    index: "// 07",
+    eyebrow: t("файлы"),
+    title: t("Файлы"),
+    subtitle: t("Проект целиком: папки, чтение файлов и поиск по имени и содержимому. Прочитанное можно отправить агенту."),
+    placeholder: t("Найти файл"),
+  },
   github: {
-    index: "// 06",
+    index: "// 08",
     eyebrow: t("github"),
     title: t("GitHub"),
     subtitle: t("Репозиторий, ветка, пул-реквесты и проверки через gh. Упавшие проверки уходят агенту одним нажатием."),
     placeholder: t("Поиск"),
   },
   preview: {
-    index: "// 07",
+    index: "// 09",
     eyebrow: t("предпросмотр"),
     title: t("Предпросмотр"),
     subtitle: t("Локальная страница рядом с чатом: выбери элемент, получи его селектор и стили, отправь агенту вместе с ошибками консоли."),
     placeholder: t("Поиск"),
   },
   themes: {
-    index: "// 08",
+    index: "// 10",
     eyebrow: t("темы"),
     title: t("Темы"),
     subtitle: t("Палитры интерфейса. Акцент, фон и аврора меняются сразу; выбор запоминается."),
     placeholder: t("Поиск"),
   },
   settings: {
-    index: "// 09",
+    index: "// 11",
     eyebrow: t("настройки"),
     title: t("Настройки"),
     subtitle: t("Подключение, рабочая папка, голос, диагностика и обновления."),
@@ -115,6 +137,10 @@ export default function App() {
   const [splitSignal, setSplitSignal] = useState(0)
   const [runSignal, setRunSignal] = useState(0)
   const [goalSignal, setGoalSignal] = useState(0)
+  const [discard, setDiscard] = useState<{ runID: string; sessionID: string; label: string } | null>(null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [take, setTake] = useState<{ worktreeID: string; label: string } | null>(null)
+  const [applied, setApplied] = useState<number | null>(null)
   const [onboarding, setOnboarding] = useState(() => {
     try {
       return window.localStorage.getItem("ocstudio.onboarded") !== "1"
@@ -125,6 +151,28 @@ export default function App() {
   const autoPicked = useRef(false)
 
   useAttention(studio, voice.speak)
+
+  // The notepad is one key away: it exists for "write it down before it is gone".
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== "n") return
+      event.preventDefault()
+      setNoteOpen((current) => !current)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  // The global dictation key is registered once, not when settings happen to be open.
+  useEffect(() => {
+    void applyPushToTalk(pushToTalkEnabled()).catch(() => undefined)
+    // The composer lives in the chat section, so the key brings it forward first.
+    return onPushToTalk(() => {
+      setView("chats")
+      requestDictation()
+    })
+  }, [])
 
   // One shortcut for everything: Ctrl/Cmd+K (Alt+K in the browser) opens the palette.
   useEffect(() => {
@@ -140,8 +188,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey)
   }, [])
 
-  const finishOnboarding = () => {
-    setOnboarding(false)
+  const finishOnboarding = () => {    setOnboarding(false)
     try {
       window.localStorage.setItem("ocstudio.onboarded", "1")
     } catch {
@@ -220,6 +267,7 @@ export default function App() {
             searchable={searchable}
             actionLabel={view === "chats" ? t("Новый чат") : undefined}
             onPalette={() => setPalette(true)}
+            onNote={() => setNoteOpen((current) => !current)}
             onAction={
               view === "chats"
                 ? () => {
@@ -259,6 +307,50 @@ export default function App() {
           </div>
         )}
 
+        {studio.connection !== "offline" && (studio.caps?.requiredMissing.length ?? 0) > 0 && (
+          <div className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-bad/30 bg-bad/[0.07] px-3.5 py-2.5 text-[12px] text-bad xl:mx-8">
+            <TriangleAlert size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              {t("OpenCode не отдаёт обязательные запросы: {list}. Без них Studio работать не может.", {
+                list: capabilityList(studio.caps?.requiredMissing ?? []),
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={() => void studio.refreshCaps()}
+              className="shrink-0 rounded-md border border-bad/40 px-2 py-1 text-[11px] transition-colors hover:bg-bad/15"
+            >
+              {t("Проверить")}
+            </button>
+          </div>
+        )}
+
+        {studio.staleCopies.length > 0 && (
+          <div className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-line bg-white/[0.03] px-3.5 py-2.5 text-[12px] text-muted xl:mx-8">
+            <Archive size={14} className="shrink-0 text-faint" />
+            <span className="min-w-0 flex-1 truncate">
+              {t("Копии от прошлых прогонов: {n}. Проект в них не менялся, папка проекта не тронется.", {
+                n: studio.staleCopies.length,
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={() => void studio.sweepCopies()}
+              className="shrink-0 rounded-md border border-line px-2 py-1 text-[11px] transition-colors hover:border-white/25 hover:text-text"
+            >
+              {t("Удалить")}
+            </button>
+            <button
+              type="button"
+              onClick={studio.dismissCopies}
+              aria-label={t("Скрыть")}
+              className="grid size-6 shrink-0 place-items-center rounded text-faint transition-colors hover:text-text"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         {/* A permission asked outside the chat is the one thing the rail badge cannot explain. */}
         {view !== "chats" && studio.permissions.length > 0 && (
           <button
@@ -287,6 +379,16 @@ export default function App() {
               onStop={(runID) => void studio.stopRun(runID)}
               onClear={studio.clearRun}
               onKeep={studio.keepRun}
+              onRevealCopy={(id) => void studio.revealCopy(id)}
+              onDiscardCopy={(runID, sessionID) => {
+                const item = studio.runs.find((run) => run.id === runID)?.items.find((entry) => entry.sessionID === sessionID)
+                setDiscard({ runID, sessionID, label: item?.label ?? "" })
+              }}
+              onTakeChanges={(runID, sessionID) => {
+                const item = studio.runs.find((run) => run.id === runID)?.items.find((entry) => entry.sessionID === sessionID)
+                if (!item?.worktree) return
+                setTake({ worktreeID: item.worktree.id, label: item.label })
+              }}
             />
           </div>
         )}
@@ -319,6 +421,16 @@ export default function App() {
                 onUse={(model) => void studio.switchModel(model)}
               />
             )}
+            {view === "machine" && <MachineView />}
+            {view === "files" && (
+              <FilesView
+                studio={studio}
+                onSendToAgent={(text) => {
+                  queueCompose(text)
+                  setView("chats")
+                }}
+              />
+            )}
             {view === "skills" && <SkillsView studio={studio} query={query} onAttach={attachSkill} />}
             {view === "usage" && <UsageView studio={studio} query={query} onOpen={openSession} />}
             {view === "github" && (
@@ -339,7 +451,7 @@ export default function App() {
               />
             )}
             {view === "themes" && <ThemesView />}
-            {view === "settings" && <SettingsView studio={studio} onOpenGithub={() => setView("github")} />}
+            {view === "settings" && <SettingsView studio={studio} />}
           </motion.main>
         </AnimatePresence>
       </div>
@@ -443,6 +555,38 @@ export default function App() {
           </button>
         </div>
       )}
+      <NotePad open={noteOpen} onClose={() => setNoteOpen(false)} />
+
+      <ApplyCopyDialog
+        open={Boolean(take)}
+        worktreeID={take?.worktreeID ?? null}
+        label={take?.label ?? ""}
+        onClose={() => setTake(null)}
+        onApplied={(count) => {
+          setApplied(count)
+          window.setTimeout(() => setApplied(null), 7000)
+        }}
+      />
+
+      {applied !== null && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto fixed bottom-5 left-[88px] right-4 z-50 flex max-w-[420px] items-center gap-2.5 rounded-xl border border-ok/35 bg-[#0f1a16]/95 px-3.5 py-2.5 text-[12.5px] text-ok shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:right-auto"
+        >
+          <FileInput size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1">{t("Перенесено файлов: {n}", { n: applied })}</span>
+          <button
+            type="button"
+            onClick={() => setApplied(null)}
+            aria-label={t("Закрыть уведомление")}
+            className="grid size-6 shrink-0 place-items-center rounded text-ok/70 transition-colors hover:text-ok"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       <Onboarding
         open={onboarding}
         studio={studio}
@@ -451,6 +595,25 @@ export default function App() {
           finishOnboarding()
           setView("settings")
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(discard)}
+        onClose={() => setDiscard(null)}
+        onConfirm={() => {
+          if (discard) void studio.discardCopy(discard.runID, discard.sessionID)
+        }}
+        title={t("Удалить копию?")}
+        hint={
+          discard?.label
+            ? t("Копия для «{label}» исчезнет вместе с правками агента. Папка проекта останется как была.", {
+                label: discard.label,
+              })
+            : t("Копия исчезнет вместе с правками агента. Папка проекта останется как была.")
+        }
+        confirmLabel={t("Удалить")}
+        icon={<Archive size={15} />}
+        danger
       />
 
       <CommandPalette

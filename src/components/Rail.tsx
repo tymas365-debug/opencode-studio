@@ -4,6 +4,9 @@ import {
   Activity,
   BrainCircuit,
   Cpu,
+  FolderTree,
+  Gauge,
+  GitPullRequest,
   LayoutDashboard,
   MessageSquare,
   MonitorPlay,
@@ -15,14 +18,28 @@ import type { Connection } from "../lib/types"
 import { t, useLang } from "../lib/i18n"
 
 
-export type ViewID = "chats" | "overview" | "models" | "skills" | "usage" | "github" | "preview" | "themes" | "settings"
+export type ViewID =
+  | "chats"
+  | "overview"
+  | "models"
+  | "machine"
+  | "skills"
+  | "usage"
+  | "files"
+  | "github"
+  | "preview"
+  | "themes"
+  | "settings"
 
 const NAV: { id: ViewID; label: string; hint: string; icon: typeof MessageSquare; group: number }[] = [
   { id: "chats", label: "Чаты", hint: "агент, поток, инструменты", icon: MessageSquare, group: 0 },
   { id: "overview", label: "Обзор", hint: "сводка по сессиям", icon: LayoutDashboard, group: 0 },
   { id: "models", label: "Модели", hint: "провайдеры, цены, контекст", icon: Cpu, group: 1 },
+  { id: "machine", label: "Машина", hint: "видеопамять и скорость", icon: Gauge, group: 1 },
   { id: "skills", label: "Скиллы", hint: "что умеет OpenCode", icon: BrainCircuit, group: 1 },
   { id: "usage", label: "Расход", hint: "токены и кэш", icon: Activity, group: 1 },
+  { id: "files", label: "Файлы", hint: "проект: просмотр и поиск", icon: FolderTree, group: 1 },
+  { id: "github", label: "GitHub", hint: "репозиторий, PR, проверки", icon: GitPullRequest, group: 2 },
   { id: "preview", label: "Предпросмотр", hint: "сайт внутри окна", icon: MonitorPlay, group: 2 },
   { id: "themes", label: "Темы", hint: "палитры", icon: Palette, group: 3 },
   { id: "settings", label: "Настройки", hint: "подключение, папка, голос", icon: Settings, group: 3 },
@@ -46,11 +63,12 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
   // Labels are translated at render time, so switching the language needs no reload.
   useLang()
 
-  // Ctrl+1…9 jumps between sections; digits typed into a field keep their meaning.
+  // Ctrl+1…9 jumps between sections, Ctrl+, opens settings (the tenth); digits
+  // typed into a field keep their meaning.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
-      const index = Number(event.key)
+      const index = event.key === "," ? NAV.length : Number(event.key)
       if (!Number.isInteger(index) || index < 1 || index > NAV.length) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return
@@ -97,7 +115,7 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
             <span className="pointer-events-none absolute left-full z-40 ml-3 hidden whitespace-nowrap rounded-lg border border-line bg-ink-800/95 px-2.5 py-1.5 text-left shadow-xl backdrop-blur-xl group-hover:block group-focus-visible:block">
               <span className="block text-[11.5px] text-text">{t(item.label)}</span>
               <span className="block font-mono text-[10px] text-faint">
-                {t(item.hint)} <span className="ml-2 text-muted">Ctrl+{index + 1}</span>
+                {t(item.hint)} <span className="ml-2 text-muted">{index === NAV.length - 1 ? "Ctrl+," : `Ctrl+${index + 1}`}</span>
               </span>
             </span>
             {item.id === "chats" && pending > 0 && (
