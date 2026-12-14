@@ -12,6 +12,8 @@ Studio does not replace OpenCode. It shows the real thing: messages, tool calls,
 
 Already using the official OpenCode desktop app? Studio is not a competitor to it — it adds spoken answers, agent questions rendered as cards with choices, search across the whole session history, and a per-session token/cost panel.
 
+**[⬇ Download for Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** - v1.5.6, 391 MB, installs into your user folder without admin rights. Free, MIT.
+
 ![OpenCode Studio in action](docs/screenshots/demo.gif)
 
 ## Why a separate window
@@ -28,7 +30,9 @@ Studio does not replace OpenCode, does not change your configuration, and can ru
 
 - **Streaming chat** — text, model reasoning and tool calls. Neighbouring answers of one turn are grouped into a single block.
 - **Agent questions** — when the model asks, a card appears with choices (single/multiple, yes/no, free text). The answer goes straight back into the session.
-- **Attachments** — images and files are shown in the message; an image opens full screen and pages through with the arrow keys.
+- **Attachments** — images and files are shown in the message; an image opens full screen and pages through with the arrow keys. Screenshots a tool took, recordings and audio the agent produced are drawn right under its call, with a player and the same viewer.
+- **Browser beside the chat** — links in answers open in a built-in browser panel with tabs, so a sign-in (Instagram, for example) stays inside the app and is remembered next time.
+- **Agent-driven browser** — a built-in OpenCode plugin gives the model tools to open a page, read its text and elements, click, type, run JavaScript and take a screenshot in that same pane. You sign in yourself and the agent keeps working in the same session. The plugin lives in `~/.config/opencode/plugins/opencode-studio-browser.js`; remove the file to remove the tools.
 - **Sessions** — search by title, the whole history (not just the last 50), and auto-scroll to the newest message when you open or switch a chat.
 - **Models and skills** — model catalogue with prices and context; attach a skill to the next message in one click.
 - **Machine** — video memory, Ollama models loaded and on disk, and how fast each model actually answers your own tasks.
@@ -131,7 +135,7 @@ Failing checks can be sent to the agent with one click. The token stays in `gh`;
 ## Tests and build
 
 ```bash
-npm test          # build + 87 Playwright end-to-end tests
+npm test          # build + 91 Playwright end-to-end tests
 npm run build     # build only
 npx oxlint        # linter
 ```
