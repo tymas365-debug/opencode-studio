@@ -48,24 +48,24 @@ Studio не заменяет OpenCode, не меняет вашу конфигу
 
 ## Установка
 
-Готовый установщик: **[последний релиз](https://github.com/tymas365-debug/opencode-studio/releases/latest)**.
+1. Нужен установленный **[OpenCode](https://opencode.ai)** — это единственная внешняя зависимость.
+2. Скачайте установщик из **[последнего релиза](https://github.com/tymas365-debug/opencode-studio/releases/latest)** (~391 МБ) и запустите. Права администратора не нужны: ставится в `%LOCALAPPDATA%\Programs\OpenCode Studio`, создаёт ярлыки и деинсталлятор.
+3. Откройте Studio. Ваши сессии OpenCode появятся сами — настраивать и переносить ничего не нужно, конфигурацию OpenCode приложение не меняет.
 
-Или соберите сами:
+Голосовые компоненты уже внутри — Python, Node и ffmpeg не нужны.
+
+### Сборка из исходников
 
 ```bash
 npm install
 npm run dist      # release/OpenCode Studio Setup <версия>.exe
 ```
 
-Установщик ставится без прав администратора в `%LOCALAPPDATA%\Programs\OpenCode Studio`, создаёт ярлыки и деинсталлятор. Голосовые компоненты уже внутри — Python, Node и ffmpeg не нужны.
-
 Для разработки:
 
 ```bash
 npm run dev       # http://localhost:5273
 ```
-
-Нужен установленный и запущенный **OpenCode** — это единственная внешняя зависимость. Studio сама находит его CLI и при необходимости поднимает фоновый сервис.
 
 ## Голос
 

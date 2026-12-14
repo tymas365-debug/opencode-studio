@@ -53,24 +53,24 @@ Studio does not replace OpenCode, does not change your configuration, and can ru
 
 ## Install
 
-Grab the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)**.
+1. Have **[OpenCode](https://opencode.ai)** installed and working in a terminal - it is the only dependency.
+2. Download the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)** (~391 MB) and run it. No administrator rights: it installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`.
+3. Open Studio. Your existing OpenCode sessions appear on their own - nothing to configure, nothing to migrate. Close it any time; it does not change your OpenCode setup.
 
-Or build it yourself:
+Voice components are bundled: no Python, Node or ffmpeg required.
+
+### Build from source
 
 ```bash
 npm install
 npm run dist      # release/OpenCode Studio Setup <version>.exe
 ```
 
-The installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`. Voice components are bundled: no Python, Node or ffmpeg required.
-
 For development:
 
 ```bash
 npm run dev       # http://localhost:5273
 ```
-
-You need a working **OpenCode** installation — it is the only external dependency. Studio finds its CLI and starts the background service when needed.
 
 ## Voice
 
