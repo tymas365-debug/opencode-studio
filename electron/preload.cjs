@@ -25,5 +25,12 @@ contextBridge.exposeInMainWorld("studio", {
     return () => ipcRenderer.removeListener("studio:browser:open", handler)
   },
   openSessionWindow: (sessionID) => ipcRenderer.send("studio:session-window", sessionID),
+  readClipboard: () => ipcRenderer.invoke("studio:clipboard:read"),
+  captureScreen: () => ipcRenderer.invoke("studio:screenshot"),
+  onQuickTask: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on("studio:quick-task", handler)
+    return () => ipcRenderer.removeListener("studio:quick-task", handler)
+  },
   openNote: () => ipcRenderer.send("studio:note:open"),
 })

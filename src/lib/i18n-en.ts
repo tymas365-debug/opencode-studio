@@ -1225,4 +1225,8 @@ export const EN: Record<string, string> = {
   "Субагент": "Subagent",
   "вывод обрезан для показа, всего {n} символов": "output truncated for display, {n} characters total",
   "лимит достигнут — автопродолжение": "limit reached — auto-resume",
+  "Автономия": "Autonomy",
+  "автономия": "autonomy",
+  "Быстрая задача": "Quick task",
+  "Скриншот экрана": "Screenshot",
 };

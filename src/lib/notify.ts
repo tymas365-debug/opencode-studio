@@ -28,6 +28,9 @@ interface StudioBridge {
   /** A page inside the browser pane asked for a new window: it becomes a tab. */
   onBrowserOpen?: (callback: (payload: { url?: string }) => void) => () => void
   openSessionWindow?: (sessionID: string) => void
+  readClipboard?: () => Promise<string>
+  onQuickTask?: (callback: () => void) => () => void
+  captureScreen?: () => Promise<string | null>
 }
 
 declare global {

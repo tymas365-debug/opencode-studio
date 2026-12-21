@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
-import { ChevronRight, Code2, Eye, FileText, Folder, FolderTree, Loader2, Maximize2, Minimize2, Search, Send } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { ChevronRight, Code2, Eye, FileText, Folder, FolderTree, Loader2, Maximize2, Minimize2, Pencil, Save, Search, Send } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import { bytes, relativeTime } from "../lib/format"
 import { local, type FileContent, type FileEntry, type FindHit } from "../lib/local"
@@ -23,6 +23,11 @@ export function FilesView({ studio, onSendToAgent }: { studio: Studio; onSendToA
   const [previewMode, setPreviewMode] = useState<"source" | "preview">("source")
   const [wide, setWide] = useState(false)
   const [rawUrl, setRawUrl] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState("")
+  const [selectionText, setSelectionText] = useState("")
+  const [savedNote, setSavedNote] = useState<string | null>(null)
+  const editorRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(
     () => () => {
@@ -92,6 +97,10 @@ export function FilesView({ studio, onSendToAgent }: { studio: Studio; onSendToA
     try {
       const answer = await local.file(cwd, path)
       setOpen(answer.ok ? answer : { ok: false, error: answer.error })
+      setEditing(false)
+      setDraft(answer.ok ? answer.text ?? "" : "")
+      setSelectionText("")
+      setSavedNote(null)
       setPreviewMode(kind === "markdown" || kind === "html" ? "preview" : "source")
       if (answer.ok && (kind === "media" || kind === "office")) {
         const blob = await local.fileRaw(cwd, path).catch(() => null)
@@ -249,6 +258,62 @@ export function FilesView({ studio, onSendToAgent }: { studio: Studio; onSendToA
                   {bytes(open.size ?? 0)}
                   {open.truncated ? ` · ${relativeTime(Date.now())}` : ""}
                 </span>
+                {savedNote && <span className="shrink-0 font-mono text-[10px] text-ok" data-testid="file-saved">{savedNote}</span>}
+                {!open.binary && !open.truncated && currentKind !== "media" && currentKind !== "office" && !editing && (
+                  <button
+                    type="button"
+                    data-testid="file-edit"
+                    onClick={() => {
+                      setDraft(open.text ?? "")
+                      setEditing(true)
+                      setSavedNote(null)
+                    }}
+                    className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-[10.5px] text-muted transition-colors hover:text-text"
+                  >
+                    <Pencil size={10} />
+                    {t("Редактировать")}
+                  </button>
+                )}
+                {editing && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="file-save"
+                      onClick={() =>
+                        void local
+                          .saveFile(cwd, open.path ?? "", draft)
+                          .then((answer) => {
+                            if (!answer.ok) {
+                              setError(answer.error || t("Не удалось сохранить файл"))
+                              return
+                            }
+                            setOpen({ ...open, text: draft, size: answer.bytes ?? draft.length })
+                            setEditing(false)
+                            setSavedNote(t("Сохранено"))
+                          })
+                          .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+                      }
+                      className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 text-[10.5px] text-accent"
+                    >
+                      <Save size={10} />
+                      {t("Сохранить")}
+                    </button>
+                    <button type="button" onClick={() => { setEditing(false); setDraft(open.text ?? "") }} className="h-7 shrink-0 rounded-lg border border-line px-2 text-[10.5px] text-muted hover:text-text">
+                      {t("Отмена")}
+                    </button>
+                  </>
+                )}
+                {selectionText.trim() && (
+                  <button
+                    type="button"
+                    data-testid="file-selection-send"
+                    onClick={() => onSendToAgent(`${t("Фрагмент из файла")} \`${open.path}\`:\n\n\`\`\`\n${selectionText}\n\`\`\``)}
+                    className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-accent/40 px-2 text-[10.5px] text-accent hover:bg-accent/10"
+                  >
+                    <Send size={10} />
+                    {t("Выделенное в чат")}
+                  </button>
+                )}
                 {(currentKind === "markdown" || currentKind === "html") && (
                   <button
                     type="button"
@@ -320,6 +385,27 @@ export function FilesView({ studio, onSendToAgent }: { studio: Studio; onSendToA
                 </div>
               ) : open.binary ? (
                 <p className="px-4 py-6 font-mono text-[11.5px] text-faint">{t("Двоичный файл — показывать нечего.")}</p>
+              ) : editing ? (
+                <textarea
+                  ref={editorRef}
+                  data-testid="file-editor"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onSelect={() => {
+                    const area = editorRef.current
+                    if (!area) return
+                    const picked = draft.slice(area.selectionStart, area.selectionEnd)
+                    setSelectionText(picked.length >= 2 && picked.length <= 6000 ? picked : "")
+                  }}
+                  onKeyUp={() => {
+                    const area = editorRef.current
+                    if (!area) return
+                    const picked = draft.slice(area.selectionStart, area.selectionEnd)
+                    setSelectionText(picked.length >= 2 && picked.length <= 6000 ? picked : "")
+                  }}
+                  spellCheck={false}
+                  className="h-[58vh] w-full resize-none bg-transparent px-3 py-2 font-mono text-[11px] leading-relaxed text-text/85 outline-none"
+                />
               ) : (
                 <pre className="max-h-[58vh] overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-[11px] leading-relaxed text-text/85">
                   {open.text}

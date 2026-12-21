@@ -1068,6 +1068,19 @@ export function useStudio() {
       if (!current || resumeBusy.current) return
       resumeBusy.current = true
       try {
+        // Smart fallback: when the allowance is gone, switch the session to the
+        // model the person picked in Usage before sending the queued prompt.
+        try {
+          const saved = window.localStorage.getItem("ocstudio.fallbackModel") || ""
+          const slash = saved.indexOf("/")
+          if (slash > 0) {
+            const providerID = saved.slice(0, slash)
+            const id = saved.slice(slash + 1)
+            if (providerID && id) await api.setModel(current.sessionID, { providerID, id }).catch(() => undefined)
+          }
+        } catch {
+          /* private mode */
+        }
         await api.prompt(current.sessionID, current.text, current.attachments ?? [])
         setAutoResume(null)
         trackActivity(current.sessionID, { status: "busy", tool: undefined, summary: undefined, detail: undefined })

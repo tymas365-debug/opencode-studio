@@ -36,6 +36,7 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
   const phases: { id: BoardPhase | "auto"; label: string }[] = [
     { id: "auto", label: t("Авто") },
     { id: "backlog", label: t("Бэклог") },
+    { id: "waiting", label: t("Ждут ответа") },
     { id: "doing", label: t("В работе") },
     { id: "review", label: t("Проверка") },
     { id: "done", label: t("Готово") },

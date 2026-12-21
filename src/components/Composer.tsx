@@ -57,6 +57,7 @@ export function Composer({
   const [seconds, setSeconds] = useState(0)
   const [level, setLevel] = useState(0)
   const [dictated, setDictated] = useState(false)
+  const [noteSaved, setNoteSaved] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
   const meter = useRef<{ ctx: AudioContext; raf: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -383,10 +384,37 @@ export function Composer({
     }
   }
 
+  const dropFiles = async (files: File[]) => {
+    const added: Attachment[] = []
+    for (const file of files.slice(0, 10)) {
+      try {
+        const uri = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(reader.error)
+          reader.readAsDataURL(file)
+        })
+        added.push({ uri, name: file.name, size: file.size, kind: "upload" })
+      } catch {
+        /* unreadable file */
+      }
+    }
+    if (added.length) setAttachments((current) => [...current, ...added])
+  }
+
   return (
     <div
       onPointerDownCapture={() => setActivePane(pane)}
       onFocusCapture={() => setActivePane(pane)}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault()
+      }}
+      onDrop={(event) => {
+        const files = Array.from(event.dataTransfer.files ?? [])
+        if (!files.length) return
+        event.preventDefault()
+        void dropFiles(files)
+      }}
       className="border-t border-line/80 bg-black/25 px-4 py-3.5 backdrop-blur-xl"
     >
       <div className="w-full">
@@ -490,9 +518,23 @@ export function Composer({
         )}
 
         {dictated && dictation === "idle" && (
-          <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[10.5px] text-accent/80">
+          <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-1 text-[10.5px] text-accent/80">
             <Mic size={10} />
             {t("надиктовано голосом — проверь текст перед отправкой")}
+            <button
+              type="button"
+              data-testid="voice-note-save"
+              disabled={!value.trim()}
+              onClick={() =>
+                void local
+                  .addMemory({ text: value.trim(), kind: "fact" })
+                  .then(() => setNoteSaved(true))
+                  .catch(() => undefined)
+              }
+              className="ml-auto rounded border border-accent/35 px-1.5 py-0.5 text-[10px] text-accent transition-colors hover:bg-accent/10 disabled:opacity-40"
+            >
+              {noteSaved ? t("сохранено в память") : t("В память")}
+            </button>
           </div>
         )}
 

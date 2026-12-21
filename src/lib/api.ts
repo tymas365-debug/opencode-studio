@@ -227,6 +227,104 @@ export const api = {
       method: "POST",
       body: JSON.stringify(metadata ? { text, metadata } : { text }),
     }),
+  generateText: (prompt: string, model?: ModelRef) =>
+    request<{ data?: { text?: string } }>("/api/experimental/generate/text", {
+      method: "POST",
+      body: JSON.stringify({ prompt, ...(model ? { model } : {}) }),
+    }),
+  contextUsage: (sessionID: string) =>
+    request<{ data?: ContextUsage }>(`/api/experimental/session/${sessionID}/context/usage`),
+  sessionTerminal: (sessionID: string, lines = 30) =>
+    request<{ data?: TerminalRead | null }>(`/api/experimental/session/${sessionID}/terminal/read?lines=${lines}`),
+  revertStage: (sessionID: string, messageID: string, files = true) =>
+    request<{ data?: unknown }>(`/api/session/${sessionID}/revert/stage`, {
+      method: "POST",
+      body: JSON.stringify({ messageID, files }),
+    }),
+  revertCommit: (sessionID: string) =>
+    request<unknown>(`/api/session/${sessionID}/revert/commit`, { method: "POST", body: "{}" }),
+  instructions: (sessionID: string) =>
+    request<{ data?: InstructionEntry[] }>(`/api/experimental/session/${sessionID}/instructions/entries`),
+  setInstruction: (sessionID: string, key: string, value: string) =>
+    request<unknown>(`/api/experimental/session/${sessionID}/instructions/entries/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
+  removeInstruction: (sessionID: string, key: string) =>
+    request<unknown>(`/api/experimental/session/${sessionID}/instructions/entries/${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }),
+  moveSession: (sessionID: string, directory: string) =>
+    request<unknown>(`/api/session/${sessionID}/move`, { method: "POST", body: JSON.stringify({ directory }) }),
+  sessionShell: (sessionID: string, command: string) =>
+    request<unknown>(`/api/session/${sessionID}/shell`, { method: "POST", body: JSON.stringify({ command }) }),
+  importSession: (payload: unknown) =>
+    request<unknown>("/api/experimental/session/import", { method: "POST", body: JSON.stringify(payload) }),
+  savedPermissions: () => request<{ data?: SavedPermission[] }>("/api/permission/saved"),
+  removeSavedPermission: (id: string) =>
+    request<unknown>(`/api/permission/saved/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  secrets: () => request<{ data?: SecretSummary[] }>("/api/experimental/secret"),
+  setSecret: (name: string, value: string, scope: "global" | "project", projectID?: string) =>
+    request<unknown>("/api/experimental/secret", {
+      method: "PUT",
+      body: JSON.stringify({ name, value, scope, ...(projectID ? { projectID } : {}) }),
+    }),
+  removeSecret: (name: string, scope: "global" | "project", projectID?: string) => {
+    const params = new URLSearchParams({ name, scope })
+    if (projectID) params.set("projectID", projectID)
+    return request<unknown>(`/api/experimental/secret?${params.toString()}`, { method: "DELETE" })
+  },
+  machines: () => request<{ data?: MachineInfo[] }>("/api/experimental/machine"),
+  addMachine: (name: string) =>
+    request<{ data?: unknown }>("/api/experimental/machine", { method: "POST", body: JSON.stringify({ name }) }),
+  removeMachine: (name: string) =>
+    request<unknown>(`/api/experimental/machine/${encodeURIComponent(name)}`, { method: "DELETE" }),
+}
+
+export interface ContextUsage {
+  estimatedTotal?: number
+  buckets?: { id?: string; tokens?: number; count?: number }[]
+  window?: { limit?: number; measured?: number; compactionTrigger?: number; reserve?: number }
+  compactionCount?: number
+  compacted?: boolean
+}
+
+export interface TerminalRead {
+  ptyID?: string
+  title?: string
+  cwd?: string
+  screen?: { text?: string; cols?: number; rows?: number }
+}
+
+export interface InstructionEntry {
+  key?: string
+  id?: string
+  value?: unknown
+  text?: string
+  time?: { created?: number; updated?: number }
+}
+
+export interface SavedPermission {
+  id: string
+  projectID?: string
+  action?: string
+  resource?: string
+  time?: { created?: number; updated?: number }
+}
+
+export interface SecretSummary {
+  name?: string
+  scope?: string
+  updatedAt?: number
+  createdAt?: number
+  [key: string]: unknown
+}
+
+export interface MachineInfo {
+  name?: string
+  status?: string
+  online?: boolean
+  [key: string]: unknown
 }
 
 export type PermissionRequestList = { data?: unknown[] } | unknown[]

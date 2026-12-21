@@ -18,7 +18,7 @@ export interface LocalState {
   service: { registered: boolean; healthy: boolean; pid?: number; version?: string; url?: string }
   cli: string | null
   cliVersion?: string | null
-  cliSource?: "desktop" | "path" | null
+  cliSource?: "desktop" | "path" | "bundled" | null
   issues?: EnvironmentIssue[]
   windows: LocalWindow[]
 }
@@ -544,6 +544,213 @@ export const local = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ cwd, number, method }),
     }),
+
+  // ---- autonomy: files, media, artifacts, memory --------------------------
+  saveFile: (cwd: string, target: string, text: string) =>
+    call<{ ok: boolean; bytes?: number; error?: string }>("/local/file/save", jsonPost({ cwd, path: target, text })),
+  uploadMedia: (dataUrl: string, name?: string) =>
+    call<{ ok: boolean; file?: string; bytes?: number; name?: string; error?: string }>("/local/media", jsonPost({ dataUrl, name })),
+  artifacts: () => call<{ ok: boolean; items: ArtifactItem[] }>("/local/artifacts"),
+  publishArtifact: (input: { title: string; html?: string; url?: string }) =>
+    call<{ ok: boolean; item?: ArtifactItem; error?: string }>("/local/artifacts", jsonPost(input)),
+  removeArtifact: (id: string) =>
+    call<{ ok: boolean }>("/local/artifacts/remove", jsonPost({ id })),
+
+  memory: () => call<{ ok: boolean; items: MemoryItem[] }>("/local/memory"),
+  addMemory: (input: { text: string; kind?: string; project?: string }) =>
+    call<{ ok: boolean; item?: MemoryItem; error?: string }>("/local/memory", jsonPost(input)),
+  removeMemory: (id: string) => call<{ ok: boolean }>("/local/memory/remove", jsonPost({ id })),
+  historySearch: (q: string) =>
+    call<{ ok: boolean; hits: SearchHit[] }>(`/local/history/search?q=${encodeURIComponent(q)}`),
+
+  // ---- projects, arena, triggers, queue, brief ----------------------------
+  projects: () => call<{ ok: boolean; profiles: ProjectProfile[] }>("/local/projects"),
+  saveProject: (input: { path: string; name?: string; scripts?: ProjectScripts; model?: string }) =>
+    call<{ ok: boolean; profile?: ProjectProfile; profiles?: ProjectProfile[]; error?: string }>("/local/projects", jsonPost(input)),
+  removeProject: (path: string) =>
+    call<{ ok: boolean; profiles: ProjectProfile[] }>("/local/projects/remove", jsonPost({ path })),
+  runProject: (path: string, command: string) =>
+    call<{ ok: boolean; code?: number; output?: string; error?: string }>("/local/projects/run", jsonPost({ path, command })),
+
+  arena: () => call<{ ok: boolean; rows: ArenaRow[]; history: { at: number; winner: string; loser: string }[] }>("/local/arena"),
+  arenaVote: (input: { winner: string; losers?: string[] }) =>
+    call<{ ok: boolean }>("/local/arena/vote", jsonPost(input)),
+
+  triggers: () => call<{ ok: boolean; items: TriggerJob[] }>("/local/triggers"),
+  saveTrigger: (input: Partial<TriggerJob>) =>
+    call<{ ok: boolean; item?: TriggerJob; error?: string }>("/local/triggers", jsonPost(input)),
+  removeTrigger: (id: string) => call<{ ok: boolean }>("/local/triggers/remove", jsonPost({ id })),
+  toggleTrigger: (id: string, enabled: boolean) =>
+    call<{ ok: boolean; item?: TriggerJob }>("/local/triggers/toggle", jsonPost({ id, enabled })),
+  runTrigger: (id: string) => call<{ ok: boolean; error?: string; sessionID?: string }>("/local/triggers/run", jsonPost({ id })),
+
+  queue: () => call<{ ok: boolean; items: QueueItem[] }>("/local/queue"),
+  addQueue: (input: { prompt: string; title?: string; directory?: string }) =>
+    call<{ ok: boolean; item?: QueueItem; error?: string }>("/local/queue", jsonPost(input)),
+  removeQueue: (id: string) => call<{ ok: boolean }>("/local/queue/remove", jsonPost({ id })),
+  clearQueue: () => call<{ ok: boolean }>("/local/queue/clear", jsonPost({})),
+  runQueue: () => call<{ ok: boolean; error?: string; sessionID?: string }>("/local/queue/run", jsonPost({})),
+
+  brief: () => call<{ ok: boolean; generatedAt: number; lines: string[] }>("/local/brief"),
+
+  // ---- spec, issues, PR steward -------------------------------------------
+  spec: (cwd: string) => call<{ ok: boolean; spec: SpecInfo }>(`/local/spec?cwd=${encodeURIComponent(cwd)}`),
+  saveSpec: (input: { cwd: string; goal?: string; items?: SpecItem[] }) =>
+    call<{ ok: boolean; spec: SpecInfo }>("/local/spec", jsonPost(input)),
+  checkSpec: (cwd: string, name?: string) =>
+    call<{ ok: boolean; check?: string; result?: CheckResult; checks?: string[]; error?: string }>("/local/spec/check", jsonPost({ cwd, name })),
+  drift: (cwd: string) =>
+    call<{ ok: boolean; version?: string; findings: { level: string; text: string }[] }>("/local/spec/drift", jsonPost({ cwd })),
+
+  issues: (cwd: string) => call<{ ok: boolean; issues?: GithubIssue[]; error?: string }>(`/local/issues?cwd=${encodeURIComponent(cwd)}`),
+  prFeedback: (cwd: string, number: number) =>
+    call<{ ok: boolean; number?: number; title?: string; items?: PrFeedbackItem[]; error?: string }>(`/local/github/pr-feedback?cwd=${encodeURIComponent(cwd)}&number=${number}`),
+  rebase: (cwd: string, onto?: string) =>
+    call<{ ok: boolean; output?: string; error?: string }>("/local/github/rebase", jsonPost({ cwd, onto })),
+  gitChangelog: (cwd: string) =>
+    call<{ ok: boolean; fromTag?: string | null; text?: string; error?: string }>(`/local/github/changelog?cwd=${encodeURIComponent(cwd)}`),
+
+  // ---- doctor, library, phone, preview ports, tools ------------------------
+  doctor: () => call<{ ok: boolean; checks: DoctorCheck[]; checkedAt: number }>("/local/doctor"),
+  warm: () => call<{ ok: boolean; timings: { route: string; ms: number; ok: boolean; error?: string }[]; ms?: number }>("/local/warm", jsonPost({})),
+  library: (cwd: string) => call<{ ok: boolean; items: LibraryItem[] }>(`/local/library?cwd=${encodeURIComponent(cwd)}`),
+  saveLibrary: (input: { cwd: string; kind: string; name: string; description?: string; text?: string; model?: string }) =>
+    call<{ ok: boolean; path?: string; error?: string }>("/local/library/save", jsonPost(input)),
+  removeLibrary: (input: { cwd: string; kind: string; name: string }) =>
+    call<{ ok: boolean }>("/local/library/remove", jsonPost(input)),
+  importSkill: (cwd: string, url: string, name?: string) =>
+    call<{ ok: boolean; name?: string; path?: string; error?: string }>("/local/library/import-skill", jsonPost({ cwd, url, name })),
+  credentials: () => call<{ ok: boolean; credentials: { id: string; integrationID?: string; label?: string; active?: boolean }[]; error?: string }>("/local/credentials"),
+  pluginsCheck: () => call<{ ok: boolean; plugins?: unknown[]; error?: string }>("/local/plugins/check", jsonPost({})),
+  pluginsUpdate: (target?: string) => call<{ ok: boolean; error?: string }>("/local/plugins/update", jsonPost({ target })),
+
+  phone: () => call<{ ok: boolean; notify: boolean; levels: Record<string, string> }>("/local/phone"),
+  savePhone: (input: { notify?: boolean; levels?: Record<string, string> }) =>
+    call<{ ok: boolean; notify: boolean; levels: Record<string, string> }>("/local/phone", jsonPost(input)),
+  previewPorts: () => call<{ ok: boolean; found: { port: number; url: string; status: number }[] }>("/local/preview/ports"),
+  toolEvents: (since: number) => call<{ ok: boolean; cursor: number; events: ToolEvent[] }>(`/local/studio-tools/events?since=${since}`),
+  answerTool: (answer: string) => call<{ ok: boolean }>("/local/studio-tools/answer", jsonPost({ answer })),
+
+  // ---- Go direct mode + ACP -------------------------------------------------
+  goStatus: () => call<{ ok: boolean; configured: boolean; keyTail: string; baseUrl: string; model: string }>("/local/go/status"),
+  goConfig: (input: { key?: string; baseUrl?: string; model?: string }) =>
+    call<{ ok: boolean; configured: boolean; keyTail: string; baseUrl: string; model: string; error?: string }>("/local/go/config", jsonPost(input)),
+  goUsage: () => call<{ ok: boolean; error?: string; rolling?: { percent: number; limited: boolean; resetsAt?: number | null }; weekly?: { percent: number; limited: boolean }; monthly?: { percent: number; limited: boolean } }>("/local/go/usage"),
+  goModels: () => call<{ ok: boolean; models?: string[]; error?: string }>("/local/go/models"),
+  goChat: (input: { prompt: string; sessionId?: string; cwd?: string; model?: string; apiKey?: string }) =>
+    call<{ ok: boolean; reply?: string; error?: string; sessionId?: string; steps?: { tool: string; args: string; result: string }[]; tokens?: number }>("/local/go/chat", jsonPost(input)),
+  acpAgents: () => call<{ ok: boolean; agents: { id: string; label: string; command: string; args: string[]; installed: boolean }[] }>("/local/acp/agents"),
+  acpStart: (input: { command: string; args?: string[]; cwd?: string }) =>
+    call<{ ok: boolean; id?: string; sessionId?: string; error?: string; agent?: Record<string, unknown> | null }>("/local/acp/start", jsonPost(input)),
+  acpPrompt: (input: { id: string; text: string }) =>
+    call<{ ok: boolean; text?: string; error?: string; stopReason?: string | null }>("/local/acp/prompt", jsonPost(input)),
+  acpStop: (id: string) => call<{ ok: boolean }>("/local/acp/stop", jsonPost({ id })),
+}
+
+export interface ArtifactItem {
+  id: string
+  title: string
+  url: string
+  sourceUrl?: string
+  bytes?: number
+  createdAt: number
+}
+export interface MemoryItem {
+  id: string
+  text: string
+  kind: string
+  project?: string
+  createdAt: number
+}
+export interface ProjectScripts {
+  setup?: string
+  run?: string
+  archive?: string
+}
+export interface ProjectProfile {
+  path: string
+  name: string
+  scripts: ProjectScripts
+  model?: string
+  addedAt: number
+}
+export interface ArenaRow {
+  key: string
+  wins: number
+  losses: number
+  runs: number
+}
+export interface TriggerJob {
+  id: string
+  title: string
+  kind: "interval" | "file" | "once"
+  prompt: string
+  path?: string
+  everyMinutes?: number
+  runAt?: number
+  directory?: string
+  enabled: boolean
+  lastRunAt?: number
+  lastResult?: { at: number; ok: boolean; error?: string; sessionID?: string } | null
+  runs?: { at: number; ok: boolean; error?: string; sessionID?: string }[]
+}
+export interface QueueItem {
+  id: string
+  title: string
+  prompt: string
+  directory?: string
+  status: "queued" | "running" | "done" | "failed"
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  sessionID?: string | null
+  error?: string
+}
+export interface SpecItem {
+  id?: string
+  text: string
+  done?: boolean
+}
+export interface SpecInfo {
+  goal: string
+  items: SpecItem[]
+  updatedAt?: number
+}
+export interface GithubIssue {
+  number: number
+  title: string
+  body?: string
+  url?: string
+  state?: string
+  labels?: { name?: string }[]
+}
+export interface PrFeedbackItem {
+  kind: string
+  author?: string
+  body?: string
+  path?: string
+  line?: number
+  state?: string
+}
+export interface DoctorCheck {
+  id: string
+  label: string
+  ok: boolean
+  detail?: string
+  hint?: string
+}
+export interface LibraryItem {
+  kind: string
+  name: string
+  path: string
+}
+export interface ToolEvent {
+  cursor: number
+  at: number
+  type: "open_preview" | "note" | "ask"
+  url?: string
+  text?: string
+  question?: string
 }
 
 export function windowStatus(windows: LocalWindow[]): "open" | "minimized" | "hidden" | "absent" {

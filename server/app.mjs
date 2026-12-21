@@ -8,6 +8,7 @@ import { browserBridge, clearBridgeState, writeBridgeState } from "./browser-bri
 import { localApi, ensureService } from "./app-control.mjs"
 import { voiceApi } from "./voice.mjs"
 import { startScheduler } from "./schedule.mjs"
+import { startAutonomyEngine } from "./autonomy.mjs"
 import { readSettings, writeSettings } from "./settings.mjs"
 
 export const MIME = {  ".html": "text/html; charset=utf-8",
@@ -18,6 +19,7 @@ export const MIME = {  ".html": "text/html; charset=utf-8",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
+  ".webmanifest": "application/manifest+json",
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 }
@@ -101,6 +103,7 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
   const browser = browserBridge()
   // Recurring tasks belong to the app, not to a window: one timer per process.
   const stopSchedule = startScheduler()
+  const stopAutonomy = startAutonomyEngine()
 
   // A per-run token stops other local processes and random web pages from driving
   // the bridge (browsers cannot read it because of the same-origin policy).
@@ -344,6 +347,7 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
       }),
     close: () => new Promise((resolve) => {
       stopSchedule()
+      stopAutonomy()
       clearBridgeState()
       void stopRemote()
       server.close(() => resolve())

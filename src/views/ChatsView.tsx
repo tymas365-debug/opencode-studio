@@ -29,6 +29,7 @@ import { closeBrowser, setBrowserOpen, useBrowserPanel } from "../lib/browserPan
 import { hasPricing } from "../lib/cost"
 import { useTicker } from "../hooks/useTicker"
 import { queueCompose } from "../lib/composeQueue"
+import { api } from "../lib/api"
 import { useVoice } from "../lib/voice"
 import { t } from "../lib/i18n"
 
@@ -70,6 +71,17 @@ export function ChatsView({
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement>(null)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [rules, setRules] = useState<{ key: string; text: string }[]>([])
+  const [ruleText, setRuleText] = useState("")
+  const [revertOpen, setRevertOpen] = useState(false)
+  const [dialogBusy, setDialogBusy] = useState(false)
+  const [dialogError, setDialogError] = useState<string | null>(null)
+  const [assist, setAssist] = useState<null | "second" | "side">(null)
+  const [assistPrompt, setAssistPrompt] = useState("")
+  const [assistAnswer, setAssistAnswer] = useState("")
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [moveDir, setMoveDir] = useState("")
   const [confirmCompact, setConfirmCompact] = useState(false)
   const [visibleGroups, setVisibleGroups] = useState(120)
   const [openTabs, setOpenTabs] = useState<string[]>(() => {
@@ -682,6 +694,110 @@ export function ChatsView({
                 <button
                   type="button"
                   role="menuitem"
+                  data-testid="menu-rules"
+                  onClick={async () => {
+                    setMoreOpen(false)
+                    setDialogError(null)
+                    setRulesOpen(true)
+                    try {
+                      const answer = await api.instructions(studio.activeID!)
+                      const list = (answer.data ?? []).map((entry) => ({
+                        key: String(entry.key ?? entry.id ?? ""),
+                        text:
+                          typeof entry.value === "string"
+                            ? entry.value
+                            : typeof entry.text === "string"
+                              ? entry.text
+                              : JSON.stringify(entry.value ?? entry),
+                      }))
+                      setRules(list.filter((item) => item.key))
+                    } catch (cause) {
+                      setDialogError(cause instanceof Error ? cause.message : String(cause))
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <ShieldQuestion size={13} />
+                  <span className="flex-1">{t("Правила чата")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-revert"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    setDialogError(null)
+                    setRevertOpen(true)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <ListChecks size={13} />
+                  <span className="flex-1">{t("Отмотать ход")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-move"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    setMoveDir(studio.directory || "")
+                    setDialogError(null)
+                    setMoveOpen(true)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <GitBranch size={13} />
+                  <span className="flex-1">{t("Перенести чат в проект")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-second"
+                  onClick={async () => {
+                    setMoreOpen(false)
+                    setAssist("second")
+                    setAssistAnswer("")
+                    setDialogError(null)
+                    const last = [...studio.messages].reverse().find((item) => item.type === "assistant")
+                    const text = last
+                      ? (last.content ?? [])
+                          .filter((part) => part.type === "text" && part.text)
+                          .map((part) => part.text)
+                          .join("\n")
+                      : ""
+                    try {
+                      const answer = await api.generateText(
+                        `Проверь ответ ассистента вторым взглядом: найди ошибки, риски и что упущено. Коротко и по делу.\n\n${text.slice(-4000)}`,
+                      )
+                      setAssistAnswer(answer.data?.text || "")
+                    } catch (cause) {
+                      setDialogError(cause instanceof Error ? cause.message : String(cause))
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Sparkles size={13} />
+                  <span className="flex-1">{t("Второе мнение")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-side"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    setAssist("side")
+                    setAssistPrompt("")
+                    setAssistAnswer("")
+                    setDialogError(null)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Sparkles size={13} />
+                  <span className="flex-1">{t("Спросить сбоку")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setPlanOpen(true)
                     setMoreOpen(false)
@@ -1182,6 +1298,237 @@ export function ChatsView({
           window.setTimeout(() => document.getElementById("composer-input")?.focus(), 120)
         }}
       />
+
+      {rulesOpen && studio.activeID && (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={t("Правила чата")}>
+          <div className="glass w-full max-w-[560px] rounded-2xl p-4">
+            <div className="eyebrow">{t("Правила чата на лету")}</div>
+            <p className="mt-1 text-[11px] text-faint">{t("Правило подхватится агентом со следующего шага — без перезапуска и сжатия контекста.")}</p>
+            {dialogError && <p className="mt-2 text-[11.5px] text-bad" data-testid="rules-error">{dialogError}</p>}
+            <div className="mt-2 flex gap-2">
+              <input
+                data-testid="rule-input"
+                value={ruleText}
+                onChange={(event) => setRuleText(event.target.value)}
+                placeholder={t("Например: не трогай папку docs без спроса")}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-white/[0.04] px-2.5 text-[12px] text-text outline-none placeholder:text-faint focus:border-accent/50"
+              />
+              <button
+                type="button"
+                data-testid="rule-add"
+                disabled={dialogBusy || !ruleText.trim()}
+                onClick={() => {
+                  const text = ruleText.trim()
+                  const key = `studio_${Date.now().toString(36)}`
+                  setDialogBusy(true)
+                  setDialogError(null)
+                  void api
+                    .setInstruction(studio.activeID!, key, text)
+                    .then(() => {
+                      setRules((current) => [...current, { key, text }])
+                      setRuleText("")
+                    })
+                    .catch((cause) => setDialogError(cause instanceof Error ? cause.message : String(cause)))
+                    .finally(() => setDialogBusy(false))
+                }}
+                className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+              >
+                {t("Добавить")}
+              </button>
+            </div>
+            <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto" data-testid="rules-list">
+              {rules.map((rule) => (
+                <div key={rule.key} className="flex items-center gap-2 rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5 text-[11.5px] text-text/85">
+                  <span className="min-w-0 flex-1">{rule.text}</span>
+                  <button
+                    type="button"
+                    aria-label={t("Удалить правило")}
+                    onClick={() =>
+                      void api
+                        .removeInstruction(studio.activeID!, rule.key)
+                        .then(() => setRules((current) => current.filter((item) => item.key !== rule.key)))
+                        .catch((cause) => setDialogError(cause instanceof Error ? cause.message : String(cause)))
+                    }
+                    className="shrink-0 font-mono text-[10px] text-faint hover:text-bad"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              {rules.length === 0 && <p className="text-[11.5px] text-faint">{t("Правил пока нет.")}</p>}
+            </div>
+            <div className="mt-3 flex justify-end">
+              <button type="button" onClick={() => setRulesOpen(false)} className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted hover:text-text">
+                {t("Закрыть")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {revertOpen && studio.activeID && (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={t("Отмотать ход")}>
+          <div className="glass w-full max-w-[560px] rounded-2xl p-4">
+            <div className="eyebrow">{t("Машина времени")}</div>
+            <p className="mt-1 text-[11px] text-faint">{t("Файлы вернутся как были до выбранного сообщения, а текст запроса — в поле ввода.")}</p>
+            {dialogError && <p className="mt-2 text-[11.5px] text-bad" data-testid="revert-error">{dialogError}</p>}
+            <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto" data-testid="revert-list">
+              {studio.messages
+                .filter((message) => message.type === "user")
+                .map((message) => (
+                  <div key={message.id} className="flex items-center gap-2 rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5 text-[11.5px]">
+                    <span className="min-w-0 flex-1 truncate text-text/85" title={message.text}>
+                      {message.text || "…"}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="revert-apply"
+                      disabled={dialogBusy}
+                      onClick={() => {
+                        setDialogBusy(true)
+                        setDialogError(null)
+                        void api
+                          .revertStage(studio.activeID!, message.id, true)
+                          .then(() => api.revertCommit(studio.activeID!))
+                          .then(() => {
+                            if (message.text) queueCompose(message.text)
+                            setRevertOpen(false)
+                            studio.selectSession(studio.activeID!)
+                          })
+                          .catch((cause) => setDialogError(cause instanceof Error ? cause.message : String(cause)))
+                          .finally(() => setDialogBusy(false))
+                      }}
+                      className="shrink-0 rounded-md border border-accent/40 px-2 py-0.5 text-[10.5px] text-accent hover:bg-accent/10"
+                    >
+                      {t("Отмотать сюда")}
+                    </button>
+                  </div>
+                ))}
+              {studio.messages.filter((message) => message.type === "user").length === 0 && (
+                <p className="text-[11.5px] text-faint">{t("В этом чате ещё нет сообщений.")}</p>
+              )}
+            </div>
+            <div className="mt-3 flex justify-end">
+              <button type="button" onClick={() => setRevertOpen(false)} className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted hover:text-text">
+                {t("Закрыть")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moveOpen && studio.activeID && (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={t("Перенести чат в проект")}>
+          <div className="glass w-full max-w-[560px] rounded-2xl p-4">
+            <div className="eyebrow">{t("Перенести чат в проект")}</div>
+            <p className="mt-1 text-[11px] text-faint">{t("Сессия и её история переедут в другую рабочую папку.")}</p>
+            {dialogError && <p className="mt-2 text-[11.5px] text-bad">{dialogError}</p>}
+            <div className="mt-2 flex gap-2">
+              <input
+                data-testid="move-dir"
+                value={moveDir}
+                onChange={(event) => setMoveDir(event.target.value)}
+                placeholder="C:\\projects\\other"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-white/[0.04] px-2.5 font-mono text-[11.5px] text-text outline-none placeholder:text-faint focus:border-accent/50"
+              />
+              <button
+                type="button"
+                data-testid="move-apply"
+                disabled={dialogBusy || !moveDir.trim()}
+                onClick={() => {
+                  setDialogBusy(true)
+                  setDialogError(null)
+                  void api
+                    .moveSession(studio.activeID!, moveDir.trim())
+                    .then(() => {
+                      setMoveOpen(false)
+                      void studio.refreshSessions()
+                    })
+                    .catch((cause) => setDialogError(cause instanceof Error ? cause.message : String(cause)))
+                    .finally(() => setDialogBusy(false))
+                }}
+                className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+              >
+                {t("Перенести")}
+              </button>
+            </div>
+            <div className="mt-3 flex justify-end">
+              <button type="button" onClick={() => setMoveOpen(false)} className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted hover:text-text">
+                {t("Закрыть")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {assist && (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={assist === "second" ? t("Второе мнение") : t("Спросить сбоку")}>
+          <div className="glass w-full max-w-[620px] rounded-2xl p-4">
+            <div className="eyebrow">{assist === "second" ? t("Второе мнение другой модели") : t("Вопрос сбоку — не попадёт в чат")}</div>
+            {dialogError && <p className="mt-2 text-[11.5px] text-bad">{dialogError}</p>}
+            {assist === "side" && (
+              <div className="mt-2 flex gap-2">
+                <input
+                  data-testid="assist-input"
+                  value={assistPrompt}
+                  onChange={(event) => setAssistPrompt(event.target.value)}
+                  placeholder={t("Короткий вопрос по текущему разговору")}
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-white/[0.04] px-2.5 text-[12px] text-text outline-none placeholder:text-faint focus:border-accent/50"
+                />
+                <button
+                  type="button"
+                  data-testid="assist-ask"
+                  disabled={dialogBusy || !assistPrompt.trim() || !studio.activeID}
+                  onClick={() => {
+                    const context = studio.messages
+                      .slice(-12)
+                      .map((message) =>
+                        message.type === "user"
+                          ? `Вы: ${message.text || ""}`
+                          : `Агент: ${(message.content ?? [])
+                              .filter((part) => part.type === "text")
+                              .map((part) => part.text || "")
+                              .join(" ")}`,
+                      )
+                      .join("\n")
+                      .slice(-6000)
+                    setDialogBusy(true)
+                    setDialogError(null)
+                    void api
+                      .generateText(`Краткий контекст разговора:\n${context}\n\nВопрос сбоку (ответь коротко, не меняй код): ${assistPrompt}`)
+                      .then((answer) => setAssistAnswer(answer.data?.text || ""))
+                      .catch((cause) => setDialogError(cause instanceof Error ? cause.message : String(cause)))
+                      .finally(() => setDialogBusy(false))
+                  }}
+                  className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+                >
+                  {t("Спросить")}
+                </button>
+              </div>
+            )}
+            {assistBusy(assist, dialogBusy) && <p className="mt-2 text-[11.5px] text-faint">{t("Думает…")}</p>}
+            {assistAnswer && (
+              <div className="mt-3 whitespace-pre-wrap rounded-lg border border-line bg-black/30 p-2.5 text-[12px] leading-relaxed text-text/90" data-testid="assist-answer">
+                {assistAnswer}
+              </div>
+            )}
+            <div className="mt-3 flex justify-end gap-2">
+              {assistAnswer && (
+                <button type="button" className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted hover:text-text" onClick={() => queueCompose(assistAnswer)}>
+                  {t("В поле ввода")}
+                </button>
+              )}
+              <button type="button" onClick={() => setAssist(null)} className="h-8 rounded-lg border border-line px-3 text-[11.5px] text-muted hover:text-text">
+                {t("Закрыть")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
+}
+
+function assistBusy(assist: "second" | "side", busy: boolean): boolean {
+  return assist === "second" && busy
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, globalShortcut, ipcMain, nativeImage, session, shell } from "electron"
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, session, shell } from "electron"
 import net from "node:net"
 import fs from "node:fs"
 import path from "node:path"
@@ -86,6 +86,11 @@ if (!app.requestSingleInstanceLock()) {
     process.env.STUDIO_WIN_SCRIPT = app.isPackaged
       ? path.join(process.resourcesPath, "win-window.ps1")
       : path.join(app.getAppPath(), "server", "win-window.ps1")
+    // Embedding the OpenCode engine inside the installer makes Studio work on a
+    // machine where OpenCode was never installed. cliDetails() prefers this copy.
+    process.env.STUDIO_ENGINE_DIR = app.isPackaged
+      ? path.join(process.resourcesPath, "opencode")
+      : path.join(app.getAppPath(), "vendor", "opencode")
     process.env.STUDIO_VERSION = app.getVersion()
     // The release notes travel with the app so "what changed" needs no network.
     process.env.STUDIO_CHANGELOG = app.isPackaged
@@ -139,6 +144,33 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     ipcMain.on("studio:badge", (_event, count) => setAttention(count))
+
+    // Quick task from anywhere: the key brings the window forward and opens a
+    // small prompt box prefilled from the clipboard.
+    ipcMain.handle("studio:clipboard:read", () => {
+      try {
+        return clipboard.readText().slice(0, 20_000)
+      } catch {
+        return ""
+      }
+    })
+    ipcMain.handle("studio:screenshot", async () => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1600, height: 1000 } })
+        const image = sources.find((source) => !source.thumbnail.isEmpty())?.thumbnail
+        return image ? image.toDataURL() : null
+      } catch {
+        return null
+      }
+    })
+    try {
+      globalShortcut.register("CommandOrControl+Alt+Q", () => {
+        showWindow()
+        if (window && !window.isDestroyed()) window.webContents.send("studio:quick-task")
+      })
+    } catch {
+      /* the key is taken by another app: the header button still works */
+    }
 
     // A session can be pulled out into its own window, with the same app and its own URL.
     ipcMain.on("studio:session-window", (_event, sessionID) => {

@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react"
  * OpenCode session itself; it only decides how Studio shows it.
  */
 
-export type BoardPhase = "backlog" | "doing" | "review" | "done"
+export type BoardPhase = "backlog" | "waiting" | "doing" | "review" | "done"
 
 export interface SessionPref {
   /** Timestamp until which the session is hidden from the main list. */

@@ -3,6 +3,7 @@ import { motion } from "motion/react"
 import {
   Activity,
   BrainCircuit,
+  Compass,
   Cpu,
   FolderTree,
   Gauge,
@@ -30,6 +31,7 @@ export type ViewID =
   | "files"
   | "github"
   | "preview"
+  | "autonomy"
   | "themes"
   | "settings"
 
@@ -44,6 +46,7 @@ const NAV: { id: ViewID; label: string; hint: string; icon: typeof MessageSquare
   { id: "files", label: "Файлы", hint: "проект: просмотр и поиск", icon: FolderTree, group: 1 },
   { id: "github", label: "GitHub", hint: "репозиторий, PR, проверки", icon: GitPullRequest, group: 2 },
   { id: "preview", label: "Предпросмотр", hint: "сайт внутри окна", icon: MonitorPlay, group: 2 },
+  { id: "autonomy", label: "Автономия", hint: "память, очередь, доктор, Go API", icon: Compass, group: 3 },
   { id: "themes", label: "Темы", hint: "палитры", icon: Palette, group: 3 },
   { id: "settings", label: "Настройки", hint: "подключение, папка, голос", icon: Settings, group: 3 },
 ]
@@ -100,6 +103,7 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
             {separated && <div aria-hidden="true" className="my-1 h-px w-6 bg-line" />}
           <button
             type="button"
+            data-view={item.id}
             onClick={() => onChange(item.id)}
             aria-current={active ? "page" : undefined}
             aria-label={t(item.label)}

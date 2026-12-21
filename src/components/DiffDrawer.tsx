@@ -41,6 +41,7 @@ const viewedKey = (sessionID: string | null | undefined) => `ocstudio.diffviewed
 export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh, onComment, cwd }: DiffDrawerProps) {
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [rejectBusy, setRejectBusy] = useState<string | null>(null)
+  const [split, setSplit] = useState(false)
   const [rejectNote, setRejectNote] = useState<string | null>(null)
   const additions = diffs.reduce((sum, item) => sum + item.additions, 0)
   const deletions = diffs.reduce((sum, item) => sum + item.deletions, 0)
@@ -155,6 +156,15 @@ export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh
                   )}
                 </div>
               </div>
+              <button
+                type="button"
+                data-testid="diff-split"
+                aria-pressed={split}
+                onClick={() => setSplit((value) => !value)}
+                className="h-8 shrink-0 rounded-lg border border-line px-2 text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+              >
+                {split ? t("Сверху вниз") : t("Рядом")}
+              </button>
               <button
                 type="button"
                 onClick={onRefresh}
@@ -276,6 +286,30 @@ export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh
                       )}
                       {rejectNote && <p className="border-t border-line px-3 py-1.5 font-mono text-[10.5px] text-bad">{rejectNote}</p>}
 
+                      {split ? (
+                        <div className="grid grid-cols-2 gap-px border-t border-line bg-line font-mono text-[10.5px] leading-relaxed" data-testid="diff-split-view">
+                          <pre className="max-h-[420px] overflow-auto bg-black/40 px-2 py-2.5 whitespace-pre-wrap break-all text-bad/80">
+                            {diff.patch
+                              .split("\n")
+                              .filter((line) => !line.startsWith("+"))
+                              .map((line, index) => (
+                                <div key={index} className={line.startsWith("@@") ? "text-accent/80" : ""}>
+                                  {line || " "}
+                                </div>
+                              ))}
+                          </pre>
+                          <pre className="max-h-[420px] overflow-auto bg-black/40 px-2 py-2.5 whitespace-pre-wrap break-all text-ok/85">
+                            {diff.patch
+                              .split("\n")
+                              .filter((line) => !line.startsWith("-"))
+                              .map((line, index) => (
+                                <div key={index} className={line.startsWith("@@") ? "text-accent/80" : ""}>
+                                  {line || " "}
+                                </div>
+                              ))}
+                          </pre>
+                        </div>
+                      ) : (
                       <pre className="max-h-[420px] overflow-auto border-t border-line bg-black/40 px-3 py-2.5 font-mono text-[11px] leading-relaxed">
                         {diff.patch.split("\n").map((line, index) => {
                           const tone = line.startsWith("+")
@@ -301,6 +335,7 @@ export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh
                           )
                         })}
                       </pre>
+                      )}
 
                       {draft?.file === diff.file && (
                         <div className="flex items-start gap-2 border-t border-line bg-accent/[0.05] px-3 py-2">

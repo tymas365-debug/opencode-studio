@@ -1,6 +1,8 @@
-import { Check, Copy, Download } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Check, Copy, Download, Terminal } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import { clock, compact, duration, money, shortenPath } from "../lib/format"
+import { api, type ContextUsage } from "../lib/api"
+import { queueCompose } from "../lib/composeQueue"
 import type { MessageInfo, ModelInfo, ModelRef, SessionActivity, SessionInfo, SessionStatus } from "../lib/types"
 import { t } from "../lib/i18n"
 
@@ -52,6 +54,34 @@ export function Inspector({
 }: InspectorProps) {
   const [copied, setCopied] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
+  const [usage, setUsage] = useState<ContextUsage | null>(null)
+  const [terminal, setTerminal] = useState<string | null>(null)
+  const [terminalBusy, setTerminalBusy] = useState(false)
+
+  // Exact context breakdown from the service (system prompt, tools, messages).
+  useEffect(() => {
+    if (!contextOpen || !session?.id || usage) return
+    let alive = true
+    void api
+      .contextUsage(session.id)
+      .then((answer) => {
+        if (alive) setUsage(answer.data ?? null)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [contextOpen, session?.id, usage])
+
+  const loadTerminal = () => {
+    if (!session?.id) return
+    setTerminalBusy(true)
+    void api
+      .sessionTerminal(session.id, 24)
+      .then((answer) => setTerminal(answer.data?.screen?.text ?? t("Терминал агента пока пуст")))
+      .catch((cause) => setTerminal(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setTerminalBusy(false))
+  }
 
   const context = useMemo(() => {
     const assistant = messages.filter((message) => message.type === "assistant")
@@ -182,7 +212,34 @@ export function Inspector({
               {contextOpen ? t("Скрыть разбор контекста") : t("Разбор контекста")}
             </button>
             {contextOpen && (
-              <div className="mt-2 rounded-lg border border-line bg-black/20 p-2.5">
+              <div className="mt-2 rounded-lg border border-line bg-black/20 p-2.5" data-testid="context-breakdown">
+                {usage?.buckets && usage.buckets.length > 0 && (
+                  <div className="mb-2 space-y-1" data-testid="context-exact">
+                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
+                      <span>{t("точный контекст")}</span>
+                      <span>{compact(usage.estimatedTotal ?? usage.window?.measured ?? 0)}</span>
+                    </div>
+                    {usage.buckets.map((bucket, index) => {
+                      const max = Math.max(1, ...usage.buckets!.map((item) => item.tokens ?? 0))
+                      return (
+                        <div key={bucket.id ?? index} className="font-mono text-[10px] text-muted" title={`${bucket.id}: ${compact(bucket.tokens ?? 0)}`}>
+                          <div className="flex justify-between">
+                            <span>{bucket.id}</span>
+                            <span>{compact(bucket.tokens ?? 0)}</span>
+                          </div>
+                          <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
+                            <div className="h-full rounded-full bg-accent/70" style={{ width: `${Math.max(2, ((bucket.tokens ?? 0) / max) * 100)}%` }} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {usage.window?.compactionTrigger ? (
+                      <div className="font-mono text-[10px] text-faint">
+                        {t("порог сжатия")}: {compact(usage.window.compactionTrigger)}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-[10.5px] text-faint">
                   <span>{t("Порог автокомпактизации")}</span>
                   <span className="font-mono">{t("80%")}</span>
@@ -268,6 +325,46 @@ export function Inspector({
             )}
           </div>
         ) : null}
+      </div>
+
+      <div className="glass rounded-2xl p-4" data-testid="agent-terminal-panel">
+        <div className="flex items-center justify-between gap-2">
+          <span className="eyebrow flex items-center gap-1.5">
+            <Terminal size={11} /> {t("терминал агента")}
+          </span>
+          <button
+            type="button"
+            data-testid="agent-terminal-load"
+            disabled={terminalBusy}
+            onClick={loadTerminal}
+            className="rounded-md border border-line px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+          >
+            {terminalBusy ? t("читаю…") : t("показать")}
+          </button>
+        </div>
+        {terminal !== null ? (
+          <div className="mt-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-1.5 font-mono text-[10px] leading-relaxed" data-testid="agent-terminal">
+            {terminal.split("\n").map((line, index) => (
+              <button
+                key={index}
+                type="button"
+                title={t("Кликни, чтобы отправить строку агенту")}
+                onClick={() => {
+                  if (line.trim()) queueCompose(`Объясни эту строку из терминала и предложи исправление:\n${line}`)
+                }}
+                className={`block w-full whitespace-pre-wrap break-all rounded px-1 text-left hover:bg-white/[0.06] ${
+                  /error|exception|failed|ошибк/i.test(line) ? "text-bad/90" : "text-muted"
+                }`}
+              >
+                {line || " "}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">
+            {t("Зеркало терминала, в котором работает агент. Клик по строке с ошибкой отправит её в чат.")}
+          </p>
+        )}
       </div>
 
       {children.length > 0 && (

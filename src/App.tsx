@@ -25,6 +25,7 @@ import { UsageView } from "./views/UsageView"
 import { GithubView } from "./views/GithubView"
 import { PreviewView } from "./views/PreviewView"
 import { InboxView } from "./views/InboxView"
+import { AutonomyView } from "./views/AutonomyView"
 import type { SkillInfo } from "./lib/types"
 import { queueSkill } from "./lib/skillQueue"
 import { queueCompose } from "./lib/composeQueue"
@@ -115,6 +116,13 @@ const headers = (): Record<ViewIdKey, { index: string; eyebrow: string; title: s
     subtitle: t("Локальная страница рядом с чатом: выбери элемент, получи его селектор и стили, отправь агенту вместе с ошибками консоли."),
     placeholder: t("Поиск"),
   },
+  autonomy: {
+    index: "// 12",
+    eyebrow: t("автономия"),
+    title: t("Автономия"),
+    subtitle: t("Память проекта, ночная смена, артефакты, проекты, доктор, прямой режим Go API и ACP-агенты — всё, что делает Студию самостоятельной."),
+    placeholder: t("Поиск"),
+  },
   themes: {
     index: "// 10",
     eyebrow: t("темы"),
@@ -149,6 +157,11 @@ export default function App() {
   const [goalSignal, setGoalSignal] = useState(0)
   const [discard, setDiscard] = useState<{ runID: string; sessionID: string; label: string } | null>(null)
   const [noteOpen, setNoteOpen] = useState(false)
+  const [toolAsk, setToolAsk] = useState<string | null>(null)
+  const [toolAnswer, setToolAnswer] = useState("")
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [quickText, setQuickText] = useState("")
+  const toolCursorRef = useRef(-1)
   const [take, setTake] = useState<{ worktreeID: string; label: string } | null>(null)
   const [applied, setApplied] = useState<number | null>(null)
   const [onboarding, setOnboarding] = useState(() => {
@@ -177,6 +190,93 @@ export default function App() {
   // The agent's browser tools speak to this window; the stream must live as long
   // as the app does, not only while the pane happens to be open.
   useEffect(() => startBrowserBridge(), [])
+
+  // Studio tool plugin (studio_ui): open Preview, write a note, ask the person.
+  useEffect(() => {
+    let alive = true
+    const tick = async () => {
+      try {
+        const answer = await local.toolEvents(toolCursorRef.current)
+        if (!alive) return
+        toolCursorRef.current = answer.cursor
+        for (const event of answer.events ?? []) {
+          if (event.type === "open_preview" && event.url) {
+            window.dispatchEvent(new CustomEvent("studio:preview-url", { detail: event.url }))
+            setView("preview")
+          } else if (event.type === "note" && event.text) {
+            try {
+              const current = JSON.parse(window.localStorage.getItem("ocstudio.note") || "{}") || {}
+              const next = { ...current, text: `${current.text ? `${current.text}\n` : ""}${event.text}` }
+              window.localStorage.setItem("ocstudio.note", JSON.stringify(next))
+              window.dispatchEvent(new CustomEvent("studio:note-updated"))
+            } catch {
+              /* private mode */
+            }
+          } else if (event.type === "ask" && event.question) {
+            setToolAsk(event.question)
+            setToolAnswer("")
+          }
+        }
+      } catch {
+        /* server without the route */
+      }
+    }
+    void tick()
+    const timer = window.setInterval(tick, 2500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  // Quick task from anywhere: Ctrl+Alt+Q (or the Electron global key).
+  useEffect(() => {
+    const openQuick = async () => {
+      let clip = ""
+      try {
+        clip = (await window.studio?.readClipboard?.()) || ""
+      } catch {
+        clip = ""
+      }
+      if (!clip) {
+        try {
+          clip = await navigator.clipboard.readText()
+        } catch {
+          clip = ""
+        }
+      }
+      setQuickText(clip || "")
+      setQuickOpen(true)
+    }
+    const off = window.studio?.onQuickTask?.(() => void openQuick())
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {
+        event.preventDefault()
+        void openQuick()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => {
+      off?.()
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [])
+
+  // Phone browser notifications (the remote page has no Electron bridge).
+  const attentionCount = studio.permissions.length + studio.forms.length
+  const prevAttention = useRef(attentionCount)
+  useEffect(() => {
+    const previous = prevAttention.current
+    prevAttention.current = attentionCount
+    if (window.studio || attentionCount <= previous || attentionCount === 0) return
+    try {
+      if (window.localStorage.getItem("ocstudio.phoneNotify") === "1" && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification("OpenCode Studio", { body: `Ждут ответа: ${attentionCount}` })
+      }
+    } catch {
+      /* notifications are not supported here */
+    }
+  }, [attentionCount])
 
   // The global dictation key is registered once, not when settings happen to be open.
   useEffect(() => {
@@ -523,6 +623,20 @@ export default function App() {
                 }}
               />
             )}
+            {view === "autonomy" && (
+              <AutonomyView
+                studio={studio}
+                onSendToAgent={(text) => {
+                  queueCompose(text)
+                  setView("chats")
+                }}
+                onOpenSession={openSession}
+                onOpenPreview={(url) => {
+                  window.dispatchEvent(new CustomEvent("studio:preview-url", { detail: url }))
+                  setView("preview")
+                }}
+              />
+            )}
             {view === "themes" && <ThemesView />}
             {view === "settings" && <SettingsView studio={studio} />}
           </motion.main>
@@ -629,6 +743,102 @@ export default function App() {
         </div>
       )}
       <NotePad open={noteOpen} onClose={() => setNoteOpen(false)} />
+
+      {quickOpen && (
+        <div className="fixed inset-0 z-[80] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={t("Быстрая задача")}>
+          <div className="glass w-full max-w-[560px] rounded-2xl p-4">
+            <div className="eyebrow">{t("Быстрая задача")}</div>
+            <p className="mt-1 text-[11px] leading-relaxed text-faint">
+              {t("Ctrl+Alt+Q из любого места: текст из буфера уже внутри. Можно добавить скриншот или описать задачу.")}
+            </p>
+            <textarea
+              autoFocus
+              data-testid="quick-task-input"
+              value={quickText}
+              onChange={(event) => setQuickText(event.target.value)}
+              rows={4}
+              placeholder={t("Что сделать?")}
+              className="mt-2 w-full rounded-xl border border-line-field bg-white/[0.04] px-3 py-2 text-[12.5px] text-text outline-none placeholder:text-faint focus:border-accent/50"
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="quick-screenshot"
+                disabled={!window.studio?.captureScreen}
+                onClick={() =>
+                  void (async () => {
+                    try {
+                      const dataUrl = await window.studio?.captureScreen?.()
+                      if (!dataUrl) return
+                      const uploaded = await local.uploadMedia(dataUrl, "screenshot.png")
+                      if (uploaded.ok && uploaded.file) {
+                        setQuickText((current) => `${current ? `${current}\n` : ""}Скриншот: ${uploaded.file}`)
+                      }
+                    } catch {
+                      /* screenshot unavailable */
+                    }
+                  })()
+                }
+                className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+              >
+                {t("Скриншот экрана")}
+              </button>
+              <span className="min-w-0 flex-1" />
+              <button type="button" onClick={() => setQuickOpen(false)} className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[11.5px] text-muted hover:text-text">
+                {t("Отмена")}
+              </button>
+              <button
+                type="button"
+                data-testid="quick-task-send"
+                disabled={!quickText.trim()}
+                onClick={() => {
+                  const text = quickText.trim()
+                  setQuickOpen(false)
+                  setQuickText("")
+                  setView("chats")
+                  void studio.send(text)
+                }}
+                className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+              >
+                {t("Отправить")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toolAsk && (
+        <div className="fixed inset-x-0 bottom-5 z-[80] mx-auto max-w-[560px] px-4" role="dialog" aria-label={t("Вопрос от агента")}>
+          <div className="glass rounded-2xl border-accent/35 p-3.5 shadow-2xl">
+            <div className="eyebrow">{t("Агент спрашивает")}</div>
+            <p data-testid="tool-ask-question" className="mt-1.5 text-[12.5px] text-text/90">
+              {toolAsk}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <input
+                data-testid="tool-ask-input"
+                value={toolAnswer}
+                onChange={(event) => setToolAnswer(event.target.value)}
+                placeholder={t("Ответ")}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line-field bg-white/[0.04] px-2.5 text-[12px] text-text outline-none placeholder:text-faint focus:border-accent/50"
+              />
+              <button
+                type="button"
+                data-testid="tool-ask-send"
+                disabled={!toolAnswer.trim()}
+                onClick={() => {
+                  void local.answerTool(toolAnswer.trim()).catch(() => undefined)
+                  setToolAsk(null)
+                  setToolAnswer("")
+                }}
+                className="h-8 shrink-0 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+              >
+                {t("Ответить")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ApplyCopyDialog
         open={Boolean(take)}

@@ -1,7 +1,9 @@
-import { Check, Columns3, ExternalLink, FileInput, FolderOpen, Square, Trash2, X } from "lucide-react"
+import { useState } from "react"
+import { Check, Columns3, ExternalLink, FileInput, FolderOpen, Square, Star, Trash2, X } from "lucide-react"
 import type { RunGroup, SessionActivity, SessionInfo } from "../lib/types"
 import { compact, elapsed, money } from "../lib/format"
 import { useTicker } from "../hooks/useTicker"
+import { local } from "../lib/local"
 import { plural, t } from "../lib/i18n"
 
 
@@ -45,6 +47,7 @@ export function MultiRunBar({
     }),
   )
   const now = useTicker(busy, 1000)
+  const [voted, setVoted] = useState<string | null>(null)
 
   if (runs.length === 0) return null
 
@@ -159,6 +162,28 @@ export function MultiRunBar({
                     </span>
                     {!pending && (
                       <>
+                        {done && !failed && (
+                          <button
+                            type="button"
+                            data-testid="run-vote"
+                            onClick={() => {
+                              const losers = rows
+                                .filter((row) => row.done && !row.failed && row.item.sessionID !== item.sessionID)
+                                .map((row) => row.item.label)
+                              void local
+                                .arenaVote({ winner: item.label, losers })
+                                .then(() => setVoted(item.sessionID))
+                                .catch(() => undefined)
+                            }}
+                            aria-label={t("Выбрать победителем")}
+                            title={t("Выбрать победителем — голос уйдёт в личный рейтинг моделей (вкладка Автономия → Арена)")}
+                            className={`grid size-6 shrink-0 place-items-center rounded transition-colors ${
+                              voted === item.sessionID ? "text-warn" : "text-faint hover:text-warn"
+                            }`}
+                          >
+                            <Star size={11} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onKeep(run.id, item.sessionID)}

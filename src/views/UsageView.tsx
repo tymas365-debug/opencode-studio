@@ -26,6 +26,22 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
       return 0
     }
   })
+  const [fallbackModel, setFallbackModel] = useState(() => {
+    try {
+      return window.localStorage.getItem("ocstudio.fallbackModel") || ""
+    } catch {
+      return ""
+    }
+  })
+  const chooseFallback = (value: string) => {
+    setFallbackModel(value)
+    try {
+      if (value) window.localStorage.setItem("ocstudio.fallbackModel", value)
+      else window.localStorage.removeItem("ocstudio.fallbackModel")
+    } catch {
+      /* private mode */
+    }
+  }
   const sessionsRef = useRef(studio.sessions)
   sessionsRef.current = studio.sessions
   const lastSent = useRef(0)
@@ -110,6 +126,65 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
 
   return (
     <div tabIndex={0} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
+      <section className="glass mb-3 rounded-2xl p-4" data-testid="go-meters">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="eyebrow">{t("лимиты OpenCode Go")}</div>
+          <label className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            {t("при лимите переключить на")}
+            <select
+              data-testid="fallback-model"
+              value={fallbackModel}
+              onChange={(event) => chooseFallback(event.target.value)}
+              className="h-7 max-w-[240px] rounded-lg border border-line-field bg-white/[0.04] px-2 text-[11px] text-text outline-none focus:border-accent/50"
+            >
+              <option value="">{t("не переключать")}</option>
+              {studio.models.map((model) => {
+                const value = `${model.providerID}/${model.id}`
+                return (
+                  <option key={value} value={value}>
+                    {model.name || model.modelID || model.id}
+                  </option>
+                )
+              })}
+            </select>
+          </label>
+        </div>
+        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+          {(
+            [
+              ["rolling", "5 часов"],
+              ["weekly", "неделя"],
+              ["monthly", "месяц"],
+            ] as const
+          ).map(([key, label]) => {
+            const meter = studio.limits?.go?.[key]
+            const percent = Math.max(0, Math.min(100, Number(meter?.percent) || 0))
+            const limited = Boolean(meter?.limited || percent >= 100)
+            const resets = Number(meter?.resetsAt)
+            return (
+              <div key={key} className="rounded-lg border border-line bg-white/[0.02] p-2.5" data-testid={`go-meter-${key}`}>
+                <div className="flex items-baseline justify-between text-[11px]">
+                  <span className="text-muted">{t(label)}</span>
+                  <span className={`font-mono ${limited ? "text-bad" : percent >= 80 ? "text-warn" : "text-text"}`}>{percent}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+                  <div
+                    className={`h-full rounded-full ${limited ? "bg-bad" : percent >= 80 ? "bg-warn" : "bg-gradient-to-r from-accent to-accent-soft"}`}
+                    style={{ width: `${Math.max(2, percent)}%` }}
+                  />
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-faint">
+                  {Number.isFinite(resets) && resets > 0
+                    ? `${t("сброс")}: ${new Date(resets).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                    : studio.limits?.go
+                      ? t("данные обновляются")
+                      : t("нет данных Go")}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
       <section className="glass rounded-2xl p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="eyebrow">{t("история расхода")}</div>

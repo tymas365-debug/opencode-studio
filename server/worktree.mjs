@@ -263,6 +263,18 @@ export async function createIsolated({ directory }) {
     }
   }
 
+  // A fresh copy gets the local secrets file too: tests and dev servers need it,
+  // and the project's `.env` is deliberately not tracked by git.
+  for (const name of [".env", ".env.local"]) {
+    try {
+      await fsp.access(path.join(source, name))
+      if (fs.existsSync(path.join(target, name))) continue
+      await fsp.copyFile(path.join(source, name), path.join(target, name))
+    } catch {
+      /* no such file or already copied */
+    }
+  }
+
   const registry = readRegistry()
   registry.runs = [...registry.runs.filter((item) => item.id !== id), run]
   writeRegistry(registry)

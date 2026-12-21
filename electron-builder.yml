@@ -15,6 +15,14 @@ files:
   - "!node_modules/**/*"
 
 extraResources:
+  # The OpenCode engine itself: Studio is self-contained and works without a
+  # separately installed OpenCode. MIT licensed; see vendor/opencode/LICENSE.txt.
+  - from: vendor/opencode
+    to: opencode
+    filter:
+      - "opencode-cli.exe"
+      - "opencode-cli.version"
+      - "LICENSE.txt"
   - from: vendor/piper
     to: voice/piper
   - from: vendor/whisper

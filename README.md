@@ -47,13 +47,15 @@ Studio does not replace OpenCode, does not change your configuration, and can ru
 - **Notepad** — a small window over the studio: drag it, resize it, pin it in place, or pop it out into a separate window above every program.
 - **Files** — the whole project: folders, reading files, searching names and contents, and one button to send a file to the chat.
 - **MCP and plugins** — what the agent can call: servers with their connection status and the installed plugins.
-- **Checks and schedule** — the project's npm scripts in one click, a failed run sent to the agent, and recurring tasks on a timer.
+- **Checks and schedule** - the project's npm scripts in one click, a failed run sent to the agent, and recurring tasks on a timer.
+- **Autonomy** - a whole section for running Studio on its own: project memory and history search, a night queue with event triggers and a morning brief, local artifacts, project profiles with setup/run/archive scripts, a model arena with your personal leaderboard, specs with readiness checks and drift reports, secrets and saved permissions with a key-leak scanner, a health doctor with warm-up, a library builder for commands/agents/skills, a **Direct Go API mode** (own mini-agent on your `oc_sk_…` key, no OpenCode service needed) and an **ACP center** for other CLI agents.
+- **Self-contained installer** - the OpenCode engine (`opencode-cli.exe`, MIT) is bundled in the installer (`vendor/opencode`), so a fresh Windows PC does not need a separate OpenCode install. An existing CLI is still picked up if you prefer it.
 
 ![Models](docs/screenshots/models.png)
 
 ## Install
 
-1. Have **[OpenCode](https://opencode.ai)** installed and working in a terminal - it is the only dependency.
+1. Nothing else to install: the OpenCode engine is built into the installer (MIT, `resources/opencode`). An existing OpenCode installation is still used if you prefer it.
 2. Download the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)** (~391 MB) and run it. No administrator rights: it installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`.
 3. Open Studio. Your existing OpenCode sessions appear on their own - nothing to configure, nothing to migrate. Close it any time; it does not change your OpenCode setup.
 

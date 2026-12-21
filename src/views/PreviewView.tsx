@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, MousePointerClick, RefreshCw, Send, TriangleAlert } from "lucide-react"
 import { t } from "../lib/i18n"
+import { local } from "../lib/local"
 import type { Studio } from "../hooks/useStudio"
 
 
@@ -160,9 +161,22 @@ export function PreviewView({ onSendToAgent, studio }: { onSendToAgent: (text: s
   })
   // The browser build has no webview events, so the iframe reports its own load state.
   const [frame, setFrame] = useState<"idle" | "ready" | "error">("idle")
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop")
+  const [ports, setPorts] = useState<{ port: number; url: string }[] | null>(null)
+  const [previewNote, setPreviewNote] = useState<string | null>(null)
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<Harness | null>(null)
   const isElectron = typeof window !== "undefined" && Boolean(window.studio)
+
+  // The agent's studio_ui tools (and artifact cards) open pages through this event.
+  useEffect(() => {
+    const onUrl = (event: Event) => {
+      const target = String((event as CustomEvent<{ detail?: string }>).detail || "").trim()
+      if (target) setUrl(target)
+    }
+    window.addEventListener("studio:preview-url", onUrl)
+    return () => window.removeEventListener("studio:preview-url", onUrl)
+  }, [])
 
   useEffect(() => {
     setFrame("idle")
@@ -323,6 +337,7 @@ export function PreviewView({ onSendToAgent, studio }: { onSendToAgent: (text: s
         </button>
 
         <input
+          data-testid="preview-url"
           value={url}
           onChange={(event) => setUrl(event.target.value)}
           onKeyDown={(event) => {
@@ -347,6 +362,70 @@ export function PreviewView({ onSendToAgent, studio }: { onSendToAgent: (text: s
           <ExternalLink size={12} />
         </button>
 
+        <button
+          type="button"
+          data-testid="preview-find-ports"
+          title={t("Найти локальные dev-серверы на этом компьютере")}
+          onClick={() =>
+            void local
+              .previewPorts()
+              .then((answer) => {
+                setPorts(answer.found ?? [])
+                if (answer.found?.length) setPreviewNote(t("Найдены локальные сайты: {list}", { list: answer.found.map((item) => item.port).join(", ") }))
+                else setPreviewNote(t("Локальных сайтов не найдено"))
+              })
+              .catch((cause) => setPreviewNote(cause instanceof Error ? cause.message : String(cause)))
+          }
+          className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+        >
+          {t("найти сайт")}
+        </button>
+        <div className="flex shrink-0 overflow-hidden rounded-lg border border-line">
+          {(["desktop", "mobile"] as const).map((size) => (
+            <button
+              key={size}
+              type="button"
+              data-testid={`preview-viewport-${size}`}
+              onClick={() => setViewport(size)}
+              className={`h-8 px-2 text-[10.5px] transition-colors ${viewport === size ? "bg-accent/15 text-accent" : "text-faint hover:text-text"}`}
+            >
+              {size === "desktop" ? "ПК" : t("телефон")}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          data-testid="preview-artifact"
+          onClick={() =>
+            void local
+              .publishArtifact({ title: url, url })
+              .then((answer) => setPreviewNote(answer.ok ? t("Страница сохранена как артефакт — открой вкладку Автономия → Артефакты") : answer.error || "error"))
+              .catch((cause) => setPreviewNote(cause instanceof Error ? cause.message : String(cause)))
+          }
+          className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+        >
+          {t("в артефакты")}
+        </button>
+        {isElectron && (
+          <button
+            type="button"
+            data-testid="preview-screenshot"
+            onClick={() => {
+              const guest = view.current
+              if (!guest?.capturePage) return
+              void guest
+                .capturePage()
+                .then((image) => local.uploadMedia(image.toDataURL(), "preview.png"))
+                .then((answer) => {
+                  if (answer.ok && answer.file) send(`Скриншот страницы ${url}: ${answer.file}\n\nПосмотри скриншот и скажи, что поправить.`)
+                })
+                .catch((cause) => setPreviewNote(cause instanceof Error ? cause.message : String(cause)))
+            }}
+            className="h-8 shrink-0 rounded-lg border border-line px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+          >
+            {t("снимок")}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void pick()}
@@ -421,17 +500,31 @@ export function PreviewView({ onSendToAgent, studio }: { onSendToAgent: (text: s
       {recordNote && (
         <div className="rounded-xl border border-line bg-white/[0.03] px-3 py-2 text-[11px] text-muted">{recordNote}</div>
       )}
+      {previewNote && (
+        <div className="rounded-xl border border-line bg-white/[0.03] px-3 py-2 text-[11px] text-muted" data-testid="preview-note">
+          {previewNote}
+          {ports && ports.length > 0 && (
+            <span className="ml-2 inline-flex flex-wrap gap-1.5">
+              {ports.map((item) => (
+                <button key={item.port} type="button" onClick={() => setUrl(item.url)} className="rounded border border-accent/35 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                  :{item.port}
+                </button>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 gap-3">
         <section className="glass relative min-h-0 flex-1 overflow-hidden rounded-2xl">
-          <div ref={host} className="h-full w-full" />
+          <div ref={host} className={`h-full w-full ${viewport === "mobile" ? "mx-auto max-w-[390px]" : ""}`} />
           {!isElectron && (
             <>
               <iframe
                 key={url}
                 src={url}
                 title={t("Предпросмотр")}
-                className="h-full w-full border-0 bg-white"
+                className={`h-full w-full border-0 bg-white ${viewport === "mobile" ? "mx-auto block max-w-[390px]" : ""}`}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                 onError={() => setFrame("error")}
                 onLoad={() => setFrame("ready")}
@@ -607,4 +700,5 @@ interface Harness {
   reload: () => void
   goBack: () => void
   goForward: () => void
+  capturePage?: () => Promise<{ toDataURL: () => string }>
 }

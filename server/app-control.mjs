@@ -17,6 +17,7 @@ import { findInProject, listDirectory, readFile, readFileRaw } from "./files.mjs
 import { readShell, resizeShell, startShell, stopShell, writeShell } from "./console.mjs"
 import { searchMessages } from "./search.mjs"
 import { applyChanges, copyChanges, createIsolated, listIsolated, openIsolated, removeIsolated, sweepIsolated } from "./worktree.mjs"
+import { autonomyApi, startAutonomyEngine } from "./autonomy.mjs"
 
 /** Local, machine-only controls for the app shell: find/minimize/hide the
  * OpenCode desktop window and start the background service when nothing is
@@ -152,6 +153,21 @@ export function cliDetails() {
     candidates.push({ path: file, version: version || null, source })
   }
 
+  // The repository ships its own OpenCode engine next to the app when packaged
+  // (vendor/opencode during development). It is preferred over any installed copy.
+  for (const engineDir of [
+    process.env.STUDIO_ENGINE_DIR,
+    process.resourcesPath ? path.join(process.resourcesPath, "opencode") : null,
+    path.join(here, "..", "vendor", "opencode"),
+  ]) {
+    if (!engineDir) continue
+    add(
+      path.join(engineDir, "opencode-cli.exe"),
+      versionFromFile(engineDir) || versionFromDirectory(path.basename(engineDir)),
+      "bundled",
+    )
+  }
+
   const appData = process.env.APPDATA || ""
   const localAppData = process.env.LOCALAPPDATA || ""
   const roots = []
@@ -206,7 +222,12 @@ export function cliDetails() {
     }
   }
 
-  candidates.sort((left, right) => compareVersions(right.version, left.version))
+  candidates.sort((left, right) => {
+    const leftBundled = left.source === "bundled"
+    const rightBundled = right.source === "bundled"
+    if (leftBundled !== rightBundled) return leftBundled ? -1 : 1
+    return compareVersions(right.version, left.version)
+  })
   const value = candidates[0] || { path: null, version: null, source: null }
   cliCache = { at: Date.now(), value }
   return value
@@ -1077,6 +1098,7 @@ async function orchestratorCommand(action, args = {}) {
 }
 
 export function localApi() {
+  const autonomy = autonomyApi({ cliDetails, probeService, ensureService, serviceStatus })
   let adminToken = null
   let adminExpires = 0
   // The PIN gate is enforced here, not in the browser: a lock kept only in
@@ -1118,6 +1140,10 @@ export function localApi() {
         const query = new URL(req.url || "/", "http://local").searchParams
         return json(res, 200, await capabilityReport({ force: query.get("refresh") === "1" }))
       }
+
+      // Autonomy routes (memory, queue, artifacts, projects, doctor, Go direct, ACP...).
+      const autonomyHandled = await autonomy(req, res, url)
+      if (autonomyHandled !== false) return
 
       if (url === "/local/console/start" && req.method === "POST") {
         let cwd = process.cwd()

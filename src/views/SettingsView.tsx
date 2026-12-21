@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
+import qrcode from "qrcode-generator"
 import {
   Bell,
   CircleAlert,
@@ -92,6 +93,13 @@ export function SettingsView({ studio }: { studio: Studio }) {
   const [voiceAlerts, setVoiceAlerts] = useState(() => readFlag(VOICE_ALERTS_KEY, false))
   const [notifyAttention, setNotifyAttention] = useState(() => readFlag(NOTIFY_ATTENTION_KEY, false))
   const [remote, setRemote] = useState<{ enabled: boolean; urls?: string[]; error?: string } | null>(null)
+  const [phoneNotify, setPhoneNotify] = useState(() => {
+    try {
+      return window.localStorage.getItem("ocstudio.phoneNotify") === "1"
+    } catch {
+      return false
+    }
+  })
 
   useEffect(() => {
     void local
@@ -551,7 +559,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
         </div>
       </section>
 
-      <section className="glass mt-3 rounded-2xl p-5">
+      <section className="glass mt-3 rounded-2xl p-5" data-testid="phone-section">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="eyebrow">{t("Доступ с телефона")}</div>
@@ -579,7 +587,10 @@ export function SettingsView({ studio }: { studio: Studio }) {
         </div>
         {remote?.enabled && (remote.urls?.length ?? 0) > 0 && (
           <div className="mt-3 space-y-1.5 border-t border-line pt-3">
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{t("Ссылка для телефона (открой в браузере)")}</div>
+            <div className="flex flex-wrap items-start gap-4">
+              <QrCode value={remote.urls![0]} />
+              <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{t("Ссылка для телефона (открой в браузере или отсканируй QR)")}</div>
             {remote.urls!.map((link) => (
               <div key={link} className="flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate rounded-md border border-line bg-black/25 px-2 py-1 font-mono text-[10.5px] text-text/85" title={link}>
@@ -594,6 +605,32 @@ export function SettingsView({ studio }: { studio: Studio }) {
                 </button>
               </div>
             ))}
+            <label className="mt-2 flex items-start gap-2 text-[11px] leading-relaxed text-muted">
+              <input
+                type="checkbox"
+                data-testid="phone-notify"
+                checked={phoneNotify}
+                onChange={(event) => {
+                  const next = event.target.checked
+                  setPhoneNotify(next)
+                  try {
+                    if (next) window.localStorage.setItem("ocstudio.phoneNotify", "1")
+                    else window.localStorage.removeItem("ocstudio.phoneNotify")
+                  } catch {
+                    /* private mode */
+                  }
+                  if (next && typeof Notification !== "undefined" && Notification.permission === "default") {
+                    void Notification.requestPermission().catch(() => undefined)
+                  }
+                  void local.savePhone({ notify: next }).catch(() => undefined)
+                }}
+              />
+              <span>
+                {t("Уведомления в браузере телефона, пока страница открыта (PWA: Добавить на главный экран). На компьютере они не нужны.")}
+              </span>
+            </label>
+              </div>
+            </div>
             <p className="text-[11px] leading-relaxed text-faint">
               {t("Ссылка содержит секретный токен — не отправляй её посторонним. Для доступа извне используй Tailscale или VPN, не открывай порт в интернет.")}
             </p>
@@ -990,7 +1027,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
             ok={Boolean(machine?.cli) && !machine?.issues?.some((issue) => issue.code === "cli-version-mismatch")}
             value={
               machine?.cli
-                ? `${shortenPath(machine.cli, 42)}${machine.cliVersion ? ` · v${machine.cliVersion}` : machine.cliSource === "path" ? " · из PATH" : ""}`
+                ? `${shortenPath(machine.cli, 42)}${machine.cliVersion ? ` · v${machine.cliVersion}` : ""}${machine.cliSource === "bundled" ? ` · ${t("встроенный движок")}` : machine.cliSource === "path" ? ` · ${t("из PATH")}` : ""}`
                 : t("не найден в системе")
             }
           />
@@ -1232,5 +1269,27 @@ function ToggleRow({
         />
       </button>
     </div>
+  )
+}
+
+/** Phone pairing QR: an SVG generated locally, nothing is sent to a QR service. */
+function QrCode({ value }: { value: string }) {
+  let svg = ""
+  try {
+    const qr = qrcode(0, "M")
+    qr.addData(value)
+    qr.make()
+    svg = qr.createSvgTag(3, 2)
+  } catch {
+    svg = ""
+  }
+  if (!svg) return null
+  return (
+    <div
+      data-testid="phone-qr"
+      aria-label="QR"
+      className="size-32 shrink-0 overflow-hidden rounded-xl bg-white p-1.5 [&>svg]:size-full"
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
   )
 }

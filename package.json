@@ -1,7 +1,7 @@
 {
   "name": "opencode-studio",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
   "description": "Desktop GUI client for the OpenCode coding agent: spoken answers, agent questions as cards, session search",
   "keywords": [
@@ -28,7 +28,7 @@
     "test": "npm run build && playwright test",
     "test:e2e": "playwright test",
     "app": "electron .",
-    "dist": "npm run build && electron-builder --win nsis",
+    "dist": "node scripts/prepare-engine.mjs && npm run build && electron-builder --win nsis",
     "distPortable": "npm run build && electron-builder --win portable",
     "release": "npm run dist && node scripts/release.mjs",
     "publish:github": "node scripts/publish.mjs",
@@ -41,6 +41,7 @@
     "lucide-react": "^1.88.0",
     "motion": "^15.0.1",
     "node-pty": "^1.1.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

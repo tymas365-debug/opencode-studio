@@ -1,0 +1,17 @@
+{
+  "name": "OpenCode Studio",
+  "short_name": "Studio",
+  "description": "OpenCode Studio: remote control of your local coding agent from a phone",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d0b13",
+  "theme_color": "#08070c",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

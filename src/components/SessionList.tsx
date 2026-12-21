@@ -10,7 +10,9 @@ import {
   isSessionHidden,
   togglePinSession,
   unhideSession,
+  updateSessionPref,
   useSessionPrefs,
+  type BoardPhase,
   type SessionPref,
 } from "../lib/sessionPrefs"
 
@@ -330,7 +332,22 @@ function SessionListInner({
           {columns.map((column) => {
             const items = visible.filter((session) => columnOf(session) === column.id)
             return (
-              <div key={column.id} className="rounded-xl border border-line bg-white/[0.02] p-1.5">
+              <div
+                key={column.id}
+                data-testid={`board-column-${column.id}`}
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = "move"
+                }}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  const sessionID = event.dataTransfer.getData("text/studio-session")
+                  if (!sessionID) return
+                  const phase = (column.id === "busy" ? "doing" : column.id) as BoardPhase
+                  updateSessionPref(sessionID, { phase })
+                }}
+                className="rounded-xl border border-line bg-white/[0.02] p-1.5"
+              >
                 <div className={`flex items-center justify-between px-1.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] ${column.tone}`}>
                   <span>{column.label}</span>
                   <span className="text-faint">{items.length}</span>
@@ -339,8 +356,14 @@ function SessionListInner({
                   <button
                     key={session.id}
                     type="button"
+                    draggable
+                    data-testid={`board-card-${session.id}`}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData("text/studio-session", session.id)
+                      event.dataTransfer.effectAllowed = "move"
+                    }}
                     onClick={() => onSelect(session.id)}
-                    className={`mb-0.5 flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                    className={`mb-0.5 flex w-full cursor-grab items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors active:cursor-grabbing ${
                       session.id === activeID ? "border-white/15 bg-white/[0.07]" : "border-transparent hover:bg-white/[0.04]"
                     }`}
                   >

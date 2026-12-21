@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url"
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SOURCE = path.join(here, "opencode-plugin", "opencode-studio-browser.js")
 const ORCHESTRATOR_SOURCE = path.join(here, "opencode-plugin", "opencode-studio-orchestrator.js")
+const TOOLS_SOURCE = path.join(here, "opencode-plugin", "opencode-studio-tools.js")
 
 export function browserPluginTarget() {
   const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
@@ -23,6 +24,11 @@ export function browserPluginTarget() {
 export function orchestratorPluginTarget() {
   const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
   return path.join(config, "opencode", "plugins", "opencode-studio-orchestrator.js")
+}
+
+export function toolsPluginTarget() {
+  const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
+  return path.join(config, "opencode", "plugins", "opencode-studio-tools.js")
 }
 
 function installOne(source, target) {
@@ -51,7 +57,13 @@ function installOne(source, target) {
 export function installBrowserPlugin() {
   const browser = installOne(SOURCE, browserPluginTarget())
   const orchestrator = installOne(ORCHESTRATOR_SOURCE, orchestratorPluginTarget())
+  const tools = installOne(TOOLS_SOURCE, toolsPluginTarget())
   if (browser.error) return browser
   if (orchestrator.error) return orchestrator
-  return { installed: browser.installed || orchestrator.installed, path: browser.path, unchanged: !browser.installed && !orchestrator.installed }
+  if (tools.error) return tools
+  return {
+    installed: browser.installed || orchestrator.installed || tools.installed,
+    path: browser.path,
+    unchanged: !browser.installed && !orchestrator.installed && !tools.installed,
+  }
 }
