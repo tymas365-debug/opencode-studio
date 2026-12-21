@@ -30,7 +30,7 @@
         "description": "Desktop window for OpenCode: spoken answers, agent questions as cards, search across the whole session history. Free and open source.",
         "url": "https://tymas365-debug.github.io/opencode-studio/",
         "downloadUrl": "https://github.com/tymas365-debug/opencode-studio/releases/latest",
-        "softwareVersion": "1.5.6",
+        "softwareVersion": "1.8.0",
         "license": "https://github.com/tymas365-debug/opencode-studio/blob/main/LICENSE",
         "screenshot": "https://tymas365-debug.github.io/opencode-studio/screenshots/chat.png",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -162,14 +162,14 @@
       </section>
 
       <section id="new">
-        <h2>What's new in 1.5.6</h2>
+        <h2>What's new in 1.8.0</h2>
         <div class="grid">
-          <div class="card"><h3>Project files</h3><p>Browse folders, read a file up to 256 KB, search by name and content, and send a file to the agent - read-only.</p></div>
-          <div class="card"><h3>MCP and plugins</h3><p>The Skills screen shows what the agent can actually call, with connection status per server.</p></div>
-          <div class="card"><h3>Local checks</h3><p>Run test, lint, typecheck or build from the GitHub panel, see the tail of the output, send a failure to the agent.</p></div>
-          <div class="card"><h3>Schedule</h3><p>A repeating task every N minutes that continues the same session instead of starting a new one.</p></div>
-          <div class="card"><h3>Queue</h3><p>While the agent works, queue your next message instead of waiting for it to finish.</p></div>
-          <div class="card"><h3>Subagents</h3><p>Calls that hand work to another agent are marked, so the transcript stays readable.</p></div>
+          <div class="card"><h3>Works on its own</h3><p>The OpenCode engine is bundled in the installer (MIT) — a clean Windows PC needs no separate OpenCode install; an existing CLI is still picked up.</p></div>
+          <div class="card"><h3>Autonomy tab</h3><p>Project memory and history search, night queue with event triggers, artifacts, project profiles, model arena, specs and drift report, doctor and warm-up, secrets scanner, Direct Go API mode and an ACP center for other CLI agents.</p></div>
+          <div class="card"><h3>Quick task any time</h3><p><code>Ctrl+Alt+Q</code> opens a separate always-on-top window from any program: clipboard text is prefilled, capture the whole screen or a selected region, draw on the screenshot and send it as an attachment.</p></div>
+          <div class="card"><h3>Review and attention</h3><p>Inline notes on diff lines, side-by-side diffs, time travel for a chat turn, "Ship it" PR flow, needs-attention inbox, session board and auto-resume after OpenCode Go limits.</p></div>
+          <div class="card"><h3>Resizable inspector</h3><p>Drag the right panel like the browser pane: exact context breakdown, scrollable agent terminal, and a remembered width that shrinks or grows the chat.</p></div>
+          <div class="card"><h3>Private by design</h3><p>Local-first with no telemetry, broadcast blur mode, key-leak scanner, phone access with a QR code off by default, and all hotkeys listed in Settings.</p></div>
         </div>
       </section>
 
@@ -180,7 +180,7 @@
             <p>
               1. Download the installer from the latest release.<br />
               2. Run it — no administrator rights needed.<br />
-              3. Install OpenCode if you have not yet: <a href="https://opencode.ai">opencode.ai</a>.
+              3. Nothing else: the OpenCode engine is already inside the installer.
             </p>
             <p class="note">
               The installer is unsigned, so SmartScreen may warn: “More info” → “Run anyway”.

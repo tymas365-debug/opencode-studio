@@ -8,25 +8,21 @@
 [![Website](https://img.shields.io/badge/website-online-ff3d6e)](https://tymas365-debug.github.io/opencode-studio/)
 [![License](https://img.shields.io/github/license/tymas365-debug/opencode-studio)](LICENSE)
 
-**Hear your agent's answers, answer its questions in one click, and find any conversation again.** OpenCode Studio is a desktop GUI client for [OpenCode](https://opencode.ai) - a normal window built around the three things a terminal does badly: listening, asking, and remembering.
+**A self-contained desktop studio for AI coding agents — voice-first, attention-first, and able to run on its own.** OpenCode Studio is a Windows desktop app for [OpenCode](https://opencode.ai): answers are spoken aloud, questions and permissions arrive as cards, every session is searchable, changes are reviewed line by line, and the agent keeps working while you are away.
 
-Studio does not replace OpenCode. It shows the real thing: messages, tool calls, tokens, sessions and checks come from your local OpenCode service.
+**Why it stands out**
 
-Already using the official OpenCode desktop app? Studio is not a competitor to it — it adds spoken answers, agent questions rendered as cards with choices, search across the whole session history, and a per-session token/cost panel.
+- **Works on its own.** The OpenCode engine is bundled in the installer (MIT) — nothing else to install. An existing OpenCode CLI and its sessions are picked up automatically.
+- **Voice-first.** Gemini Live reads answers aloud (local Piper fallback offline), dictation works in the window and globally, and `Ctrl+Alt+Q` opens a quick-task window from any program — clipboard text is prefilled, screenshots can cover the whole screen or a selected area, and a built-in editor lets you draw on the screenshot before sending it to the agent.
+- **Attention instead of noise.** Permissions and agent questions are cards with real choices; the "Needs attention" inbox, session board, only-when-needed notifications and auto-resume after OpenCode Go limits keep a dozen parallel chats under control.
+- **Review and ship in one window.** Inline notes on diff lines, side-by-side diffs, per-file revert, "Ship it" (commit → push → PR → watch checks), PR steward (review comments, rebase, changelog), project checks, and isolated worktree copies for multi-model runs.
+- **Models and money under control.** OpenCode Go meters (5 hours / week / month), fallback model on limit, model arena with a personal leaderboard, exact context breakdown, token and cost analytics, local Ollama VRAM and speed readouts.
+- **Autonomy tab.** Project memory and full-history search, night queue with event triggers and a morning brief, local artifacts, project profiles with setup/run/archive scripts, specs with readiness checks and drift reports, secrets with a key-leak scanner, health doctor and warm-up, a no-code builder for commands/agents/skills, **Direct Go API mode** (own mini-agent on an `oc_sk_…` key, no OpenCode service needed) and an **ACP center** for other CLI agents.
+- **Private by design.** Local-first, no telemetry; broadcast blur mode (`Ctrl+Shift+B`), secret masking, phone access off by default — everything runs on your machine.
 
 **[⬇ Download for Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** - v1.8.0, 474 MB, installs into your user folder without admin rights; the OpenCode engine is included. Free, MIT.
 
 ![OpenCode Studio in action](docs/screenshots/demo.gif)
-
-## Why a separate window
-
-Both Studio and the official OpenCode desktop show the same local sessions. Studio exists because three things kept slowing me down in a terminal:
-
-- **Listening.** Answers are spoken (Gemini Live, with a local Piper fallback when the network is down), and you can dictate instead of typing.
-- **Answering.** When the agent asks something, it arrives as a card with real choices - single, multiple, yes/no, free text - and your pick goes straight back into the session.
-- **Finding.** Search covers the whole session history, not just the recent titles.
-
-Studio does not replace OpenCode, does not change your configuration, and can run next to the official desktop app. If you never feel the three pains above, the TUI is fine - it genuinely is.
 
 ## What it does
 
@@ -58,7 +54,7 @@ Studio does not replace OpenCode, does not change your configuration, and can ru
 ## Install
 
 1. Nothing else to install: the OpenCode engine is built into the installer (MIT, `resources/opencode`). An existing OpenCode installation is still used if you prefer it.
-2. Download the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)** (~391 MB) and run it. No administrator rights: it installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`.
+2. Download the installer from the **[latest release](https://github.com/tymas365-debug/opencode-studio/releases/latest)** (~474 MB) and run it. No administrator rights: it installs into `%LOCALAPPDATA%\Programs\OpenCode Studio`.
 3. Open Studio. Your existing OpenCode sessions appear on their own - nothing to configure, nothing to migrate. Close it any time; it does not change your OpenCode setup.
 
 Voice components are bundled: no Python, Node or ffmpeg required.
