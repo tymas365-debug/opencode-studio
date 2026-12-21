@@ -106,34 +106,97 @@ test.describe("autonomy UI", () => {
     await expect(page.getByTestId("autonomy-note").or(page.getByTestId("history-results"))).toBeVisible()
   })
 
-  test("the standalone quick task page prefills the clipboard, attaches a screenshot and submits", async ({ page }) => {
-    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-    await page.addInitScript((image) => {
-      ;(window as unknown as { __submitted?: string | null; __closed?: boolean }).__submitted = null
+  test("the standalone quick task page prefills the clipboard, annotates a screenshot and sends it as an attachment", async ({ page }) => {
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='220' height='140'><rect width='220' height='140' fill='%23223344'/><rect x='20' y='20' width='80' height='40' fill='%23ff3d6e'/></svg>"
+    const image = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    await page.addInitScript((img) => {
+      ;(window as unknown as { __submitted?: unknown; __closed?: boolean }).__submitted = null
       ;(window as unknown as { studio?: unknown }).studio = {
         readClipboard: async () => "Текст из буфера",
-        captureScreen: async () => image,
-        submitQuickTask: (text: string) => {
-          ;(window as unknown as { __submitted: string }).__submitted = text
+        captureScreen: async () => img,
+        captureRegion: async () => img,
+        submitQuickTask: (payload: unknown) => {
+          ;(window as unknown as { __submitted: unknown }).__submitted = payload
         },
         closeQuickWindow: () => {
           ;(window as unknown as { __closed: boolean }).__closed = true
         },
         onQuickPrefill: () => () => undefined,
       }
-    }, png)
+    }, image)
     await page.goto("/quick")
     const area = page.locator("#quick-text")
     await expect(area).toHaveValue("Текст из буфера")
+
+    // full screenshot: a picture appears instead of a file path in the text
     await page.getByRole("button", { name: "Скриншот экрана" }).click()
-    await expect(area).toHaveValue(/Скриншот:/)
-    await expect(page.locator("#note")).toContainText("приложен")
+    await expect(page.getByTestId("quick-shot-thumb")).toBeVisible()
+    await expect(area).toHaveValue("Текст из буфера")
+    await expect(page.locator("#note")).toContainText("прикреплён")
+
+    // clicking the picture opens the annotation editor; draw a pen stroke and finish
+    await page.getByTestId("quick-shot-thumb").click()
+    await expect(page.getByTestId("quick-editor")).toBeVisible()
+    const canvas = page.locator("#canvas")
+    const box = await canvas.boundingBox()
+    if (box) {
+      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6, { steps: 6 })
+      await page.mouse.up()
+    }
+    await page.getByTestId("quick-rect-tool").click()
+    await expect(page.getByTestId("quick-rect-tool")).toHaveClass(/active/)
+    await page.getByRole("button", { name: "Готово" }).click()
+    await expect(page.getByTestId("quick-editor")).toBeHidden()
+    await expect(page.locator("#note")).toContainText("Разметка сохранена")
+
+    // region selection button replaces the screenshot with the selected area
+    await page.getByRole("button", { name: "Выделить область" }).click()
+    await expect(page.locator("#note")).toContainText("Область прикреплена")
+
     await area.fill("Новая задача из отдельного окна")
     await area.press("Control+Enter")
-    expect(await page.evaluate(() => (window as unknown as { __submitted: string }).__submitted)).toBe("Новая задача из отдельного окна")
+    const submitted = await page.evaluate(() => (window as unknown as { __submitted: unknown }).__submitted) as {
+      text: string
+      attachments: { uri: string; name: string; kind: string }[]
+    }
+    expect(submitted.text).toBe("Новая задача из отдельного окна")
+    expect(submitted.attachments).toHaveLength(1)
+    expect(submitted.attachments[0].uri.startsWith("data:image/")).toBe(true)
+    expect(submitted.attachments[0].kind).toBe("upload")
+
     await area.fill("Отмена")
     await page.keyboard.press("Escape")
     expect(await page.evaluate(() => (window as unknown as { __closed: boolean }).__closed)).toBe(true)
+  })
+
+  test("the region overlay reports the selected rectangle and cancels on Escape", async ({ page }) => {
+    await page.addInitScript(() => {
+      ;(window as unknown as { __rect?: unknown; __canceled?: boolean }).__rect = null
+      ;(window as unknown as { __canceled?: boolean }).__canceled = false
+      ;(window as unknown as { studio?: unknown }).studio = {
+        regionDone: (rect: unknown) => {
+          ;(window as unknown as { __rect: unknown }).__rect = rect
+        },
+        regionCancel: () => {
+          ;(window as unknown as { __canceled: boolean }).__canceled = true
+        },
+      }
+    })
+    await page.setViewportSize({ width: 800, height: 600 })
+    await page.goto("/region")
+    await page.mouse.move(100, 80)
+    await page.mouse.down()
+    await page.mouse.move(340, 250, { steps: 4 })
+    await page.mouse.up()
+    const rect = (await page.evaluate(() => (window as unknown as { __rect: unknown }).__rect)) as { x: number; y: number; width: number; height: number }
+    expect(rect.x).toBeGreaterThanOrEqual(99)
+    expect(rect.y).toBeGreaterThanOrEqual(79)
+    expect(rect.width).toBeGreaterThanOrEqual(235)
+    expect(rect.height).toBeGreaterThanOrEqual(165)
+    await page.keyboard.press("Escape")
+    expect(await page.evaluate(() => (window as unknown as { __canceled: boolean }).__canceled)).toBe(true)
   })
 
   test("quick task opens on Ctrl+Alt+Q, takes text and sends it to the chat", async ({ page }) => {
@@ -545,6 +608,65 @@ test.describe("autonomy UI", () => {
     await dialog.getByRole("button", { name: /в чат|to chat/i }).click()
     await expect(page.locator("#composer-input")).toHaveValue(/src\/app\.ts/)
     await expect(page.locator("#composer-input")).toHaveValue(/Назови переменную понятнее/)
+  })
+
+  test("inspector is resizable like the browser pane, the chat shrinks, and the agent terminal scrolls", async ({ page }) => {
+    await mockOpencode(page)
+    const longTerminal = Array.from({ length: 60 }, (_, index) => `line ${index + 1}: output text`).join("\n")
+    await page.route("**/oc/api/experimental/session/ses_ui/terminal/read*", (route) =>
+      route.fulfill({ json: { data: { screen: { text: longTerminal } } } }),
+    )
+    await primeStorage(page, { "ocstudio.lang": "en" })
+    await page.goto("/")
+    await expect(page.getByText("Готово: фича сделана.")).toBeVisible()
+    const pane = page.getByTestId("inspector-pane")
+    const chat = page.locator("section.glass").first()
+    const before = await pane.boundingBox()
+    const chatBefore = await chat.boundingBox()
+    const handle = page.getByTestId("inspector-resize")
+    const hb = await handle.boundingBox()
+    expect(before && chatBefore && hb).toBeTruthy()
+    await page.mouse.move(hb!.x + hb!.width / 2, hb!.y + 120)
+    await page.mouse.down()
+    await page.mouse.move(hb!.x - 90, hb!.y + 120, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before!.width + 50)
+    const after = await pane.boundingBox()
+    const chatAfter = await chat.boundingBox()
+    expect(chatAfter!.width).toBeLessThan(chatBefore!.width - 50)
+    expect(Number(await page.evaluate(() => localStorage.getItem("ocstudio.inspectorWidth")))).toBeGreaterThan(before!.width)
+    expect(after!.width).toBeGreaterThan(before!.width)
+    // keyboard resize with ArrowLeft widens it further
+    await handle.focus()
+    await page.keyboard.press("ArrowLeft")
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBeGreaterThan(Math.round(after!.width))
+
+    // the terminal content is taller than its box and can scroll to the bottom
+    await page.getByTestId("agent-terminal-load").click()
+    const terminal = page.getByTestId("agent-terminal")
+    await expect(terminal).toContainText("line 60: output text")
+    const scrolled = await terminal.evaluate((element) => {
+      const canScroll = element.scrollHeight > element.clientHeight
+      element.scrollTop = element.scrollHeight
+      return { canScroll, top: element.scrollTop, max: element.scrollHeight - element.clientHeight }
+    })
+    expect(scrolled.canScroll).toBe(true)
+    expect(scrolled.top).toBeGreaterThan(0)
+    expect(scrolled.top).toBeGreaterThanOrEqual(scrolled.max - 2)
+  })
+
+  test("settings lists the new hotkeys", async ({ page }) => {
+    await mockOpencode(page)
+    await primeStorage(page, { "ocstudio.lang": "en" })
+    await page.goto("/")
+    await page.locator('nav button[data-view="settings"]').click()
+    const section = page.locator("section", { hasText: "Ctrl Alt Q" }).first()
+    await expect(section).toContainText("Ctrl Alt Q")
+    await expect(section).toContainText("Ctrl Alt Space")
+    await expect(section).toContainText("Ctrl Shift B")
+    await expect(section).toContainText("Ctrl Alt N")
+    await expect(section).toContainText("Ctrl Shift T")
+    await expect(section).toContainText("Ctrl ,")
   })
 
   test("files dropped on the composer become attachments", async ({ page }) => {

@@ -20,6 +20,13 @@ export interface NotifyPayload {
   urgency?: "normal" | "critical"
 }
 
+export interface QuickAttachment {
+  uri: string
+  name: string
+  size?: number
+  kind: "upload"
+}
+
 interface StudioBridge {
   platform: string
   notify: (payload: NotifyPayload) => void
@@ -30,11 +37,14 @@ interface StudioBridge {
   openSessionWindow?: (sessionID: string) => void
   readClipboard?: () => Promise<string>
   onQuickTask?: (callback: () => void) => () => void
-  submitQuickTask?: (text: string) => void
+  submitQuickTask?: (payload: { text: string; attachments?: QuickAttachment[] }) => void
   closeQuickWindow?: () => void
   onQuickPrefill?: (callback: (text: string) => void) => () => void
-  onQuickTaskSubmit?: (callback: (payload: { text?: string }) => void) => () => void
+  onQuickTaskSubmit?: (callback: (payload: { text?: string; attachments?: QuickAttachment[] }) => void) => () => void
   captureScreen?: () => Promise<string | null>
+  captureRegion?: () => Promise<string | null>
+  regionDone?: (rect: { x: number; y: number; width: number; height: number }) => void
+  regionCancel?: () => void
 }
 
 declare global {

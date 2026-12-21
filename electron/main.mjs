@@ -17,6 +17,9 @@ let tray = null
 let attention = 0
 let noteWindow = null
 let quickWindow = null
+let regionWindow = null
+let regionResolve = null
+let regionOrigin = { x: 0, y: 0 }
 
 // A finished turn should be able to chime even before the user has clicked anything.
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required")
@@ -156,14 +159,44 @@ if (!app.requestSingleInstanceLock()) {
         return ""
       }
     })
-    ipcMain.handle("studio:screenshot", async () => {
+    ipcMain.handle("studio:screenshot", async (event) => {
+      // Hide the always-on-top quick window first, otherwise the screenshot
+      // would show the window itself on top of the page being captured.
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      const hideQuick = quickWindow && !quickWindow.isDestroyed() && quickWindow.isVisible()
+      if (hideQuick) quickWindow.hide()
       try {
-        const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1600, height: 1000 } })
-        const image = sources.find((source) => !source.thumbnail.isEmpty())?.thumbnail
+        if (hideQuick) await new Promise((resolve) => setTimeout(resolve, 160))
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+        const image = await captureDisplay(display)
         return image ? image.toDataURL() : null
       } catch {
         return null
+      } finally {
+        if (hideQuick && quickWindow && !quickWindow.isDestroyed()) {
+          quickWindow.show()
+          if (sender === quickWindow) quickWindow.focus()
+        }
       }
+    })
+    ipcMain.handle("studio:screenshot:region", async (event) => {
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      const hideQuick = quickWindow && !quickWindow.isDestroyed() && quickWindow.isVisible()
+      if (hideQuick) quickWindow.hide()
+      try {
+        if (hideQuick) await new Promise((resolve) => setTimeout(resolve, 120))
+        return await openRegionWindow()
+      } finally {
+        if (hideQuick && quickWindow && !quickWindow.isDestroyed()) {
+          quickWindow.show()
+          if (sender === quickWindow) quickWindow.focus()
+        }
+      }
+    })
+    ipcMain.on("studio:region:done", (event, rect) => finishRegionSelection(event, rect))
+    ipcMain.on("studio:region:cancel", (event) => {
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      if (sender && regionWindow && !sender.isDestroyed() && sender === regionWindow) closeRegion(null)
     })
     try {
       // Quick task is its own small always-on-top window, so the key works from
@@ -173,11 +206,25 @@ if (!app.requestSingleInstanceLock()) {
       /* the key is taken by another app: the header button still works */
     }
 
-    ipcMain.on("studio:quick:submit", (event, text) => {
-      const value = String(text || "").trim()
+    ipcMain.on("studio:quick:submit", (event, payload) => {
+      const text = typeof payload === "string" ? payload : String(payload?.text || "")
+      const rawAttachments = payload && typeof payload === "object" && Array.isArray(payload.attachments) ? payload.attachments : []
+      const attachments = rawAttachments
+        .slice(0, 4)
+        .filter((item) => item && typeof item.uri === "string" && item.uri.startsWith("data:image/"))
+        .map((item) => ({
+          uri: item.uri,
+          name: String(item.name || "screenshot.png"),
+          size: Number(item.size) || undefined,
+          kind: "upload",
+        }))
+      const value = text.trim()
       const sender = BrowserWindow.fromWebContents(event.sender)
-      if (value && window && !window.isDestroyed()) {
-        window.webContents.send("studio:quick-task-submit", { text: value })
+      if ((value || attachments.length) && window && !window.isDestroyed()) {
+        window.webContents.send("studio:quick-task-submit", {
+          text: value || "Посмотри на скриншот.",
+          attachments,
+        })
       }
       if (sender && quickWindow && !sender.isDestroyed() && sender === quickWindow) quickWindow.close()
     })
@@ -312,6 +359,147 @@ function saveBounds(win) {
   }
 }
 
+/** Captures one display at its native pixel size (so annotations stay sharp). */
+async function captureDisplay(display) {
+  const scale = display.scaleFactor || 1
+  const thumbnailSize = {
+    width: Math.max(1, Math.round(display.bounds.width * scale)),
+    height: Math.max(1, Math.round(display.bounds.height * scale)),
+  }
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize })
+  const source =
+    sources.find((item) => String(item.display_id) === String(display.id)) ||
+    sources.find((item) => !item.thumbnail.isEmpty()) ||
+    sources[0]
+  const image = source?.thumbnail
+  return image && !image.isEmpty() ? image : null
+}
+
+/** A transparent fullscreen overlay: the person drags a rectangle to capture. */
+function openRegionWindow() {
+  return new Promise((resolve) => {
+    if (!studio) return resolve(null)
+    if (regionWindow) return resolve(null)
+    let displays = []
+    try {
+      displays = screen.getAllDisplays()
+    } catch {
+      displays = [screen.getPrimaryDisplay()]
+    }
+    const minX = Math.min(...displays.map((item) => item.bounds.x))
+    const minY = Math.min(...displays.map((item) => item.bounds.y))
+    const maxX = Math.max(...displays.map((item) => item.bounds.x + item.bounds.width))
+    const maxY = Math.max(...displays.map((item) => item.bounds.y + item.bounds.height))
+    regionOrigin = { x: minX, y: minY }
+    regionResolve = resolve
+    const win = new BrowserWindow({
+      x: minX,
+      y: minY,
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY),
+      transparent: true,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      backgroundColor: "#00000000",
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        preload: path.join(app.getAppPath(), "electron", "preload.cjs"),
+      },
+    })
+    regionWindow = win
+    win.setAlwaysOnTop(true, "screen-saver")
+    win.once("ready-to-show", () => {
+      win.show()
+      win.focus()
+    })
+    win.on("closed", () => {
+      if (regionWindow === win) regionWindow = null
+      if (regionResolve) {
+        const pending = regionResolve
+        regionResolve = null
+        pending(null)
+      }
+    })
+    win.webContents.on("before-input-event", (event, input) => {
+      if (input.type === "keyDown" && input.key === "Escape") {
+        event.preventDefault()
+        closeRegion(null)
+      }
+    })
+    void win.loadURL(`${studio.url}/region`)
+  })
+}
+
+function closeRegion(result) {
+  const resolve = regionResolve
+  regionResolve = null
+  const win = regionWindow
+  regionWindow = null
+  if (win && !win.isDestroyed()) win.close()
+  if (resolve) resolve(result)
+}
+
+function finishRegionSelection(event, rect) {
+  const sender = BrowserWindow.fromWebContents(event.sender)
+  if (!sender || !regionWindow || sender !== regionWindow) return
+  const local = {
+    x: Number(rect?.x) || 0,
+    y: Number(rect?.y) || 0,
+    width: Number(rect?.width) || 0,
+    height: Number(rect?.height) || 0,
+  }
+  const selected = {
+    x: regionOrigin.x + local.x,
+    y: regionOrigin.y + local.y,
+    width: local.width,
+    height: local.height,
+  }
+  const resolve = regionResolve
+  const win = regionWindow
+  regionResolve = null
+  regionWindow = null
+  if (win && !win.isDestroyed()) win.close()
+  // The overlay must be gone before the screen is captured, otherwise the
+  // selection dimming ends up on the screenshot.
+  setTimeout(async () => {
+    let dataUrl = null
+    try {
+      if (selected.width >= 4 && selected.height >= 4) {
+        const center = { x: Math.round(selected.x + selected.width / 2), y: Math.round(selected.y + selected.height / 2) }
+        const display = screen.getDisplayNearestPoint(center)
+        const image = await captureDisplay(display)
+        if (image) {
+          const size = image.getSize()
+          const sx = size.width / Math.max(1, display.bounds.width)
+          const sy = size.height / Math.max(1, display.bounds.height)
+          const crop = {
+            x: Math.max(0, Math.round((selected.x - display.bounds.x) * sx)),
+            y: Math.max(0, Math.round((selected.y - display.bounds.y) * sy)),
+            width: Math.max(1, Math.round(selected.width * sx)),
+            height: Math.max(1, Math.round(selected.height * sy)),
+          }
+          crop.width = Math.min(crop.width, size.width - crop.x)
+          crop.height = Math.min(crop.height, size.height - crop.y)
+          if (crop.width > 0 && crop.height > 0) dataUrl = image.crop(crop).toDataURL()
+        }
+      }
+    } catch {
+      dataUrl = null
+    }
+    if (resolve) resolve(dataUrl)
+  }, 260)
+}
+
 /** A small always-on-top window for "write it down and send" from any app. */
 function openQuickWindow() {
   if (!studio) return
@@ -332,15 +520,15 @@ function openQuickWindow() {
   } catch {
     /* fall back to a sensible default */
   }
-  const width = 560
-  const height = 330
+  const width = 600
+  const height = 440
   quickWindow = new BrowserWindow({
     width,
     height,
     x: Math.round(area.x + (area.width - width) / 2),
-    y: Math.round(area.y + Math.min(160, area.height * 0.16)),
-    minWidth: 420,
-    minHeight: 240,
+    y: Math.round(area.y + Math.min(140, area.height * 0.14)),
+    minWidth: 460,
+    minHeight: 300,
     title: "Быстрая задача — OpenCode Studio",
     backgroundColor: "#0d0b13",
     autoHideMenuBar: true,
@@ -350,6 +538,7 @@ function openQuickWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
       preload: path.join(app.getAppPath(), "electron", "preload.cjs"),
     },
   })

@@ -437,6 +437,34 @@ export function SettingsView({ studio }: { studio: Studio }) {
               <span className="text-faint">{t("озвучить")}</span>
               <span>Ctrl Shift L</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("быстрая задача (из любого приложения)")}</span>
+              <span>Ctrl Alt Q</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("глобальная диктовка")}</span>
+              <span>Ctrl Alt Space</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("режим трансляции (скрыть тексты)")}</span>
+              <span>Ctrl Shift B</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("блокнот поверх окон")}</span>
+              <span>Ctrl Alt N</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("вернуть закрытую вкладку чата")}</span>
+              <span>Ctrl Shift T</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("переключить вторую панель")}</span>
+              <span>Ctrl `</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-faint">{t("настройки")}</span>
+              <span>Ctrl ,</span>
+            </div>
           </div>
         </section>
       </div>

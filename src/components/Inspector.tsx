@@ -1,5 +1,5 @@
 import { Check, Copy, Download, Terminal } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { clock, compact, duration, money, shortenPath } from "../lib/format"
 import { api, type ContextUsage } from "../lib/api"
 import { queueCompose } from "../lib/composeQueue"
@@ -19,6 +19,36 @@ interface InspectorProps {
   activity?: Record<string, SessionActivity>
   onOpenSession?: (id: string) => void
   onStopSession?: (id: string) => void
+}
+
+/** Width of the right hand Inspector, remembered between runs like the browser pane. */
+const WIDTH_STORAGE = "ocstudio.inspectorWidth"
+const MIN_WIDTH = 240
+const MIN_CHAT_WIDTH = 420
+
+function clampWidth(value: number): number {
+  if (typeof window === "undefined") return Math.round(value)
+  const viewport = window.innerWidth
+  const padding = viewport >= 1280 ? 64 : 48
+  const sessions = viewport >= 1024 ? 286 + 12 : 0
+  const available = viewport - padding - sessions - 12
+  const maximum = Math.max(MIN_WIDTH, Math.min(760, available - MIN_CHAT_WIDTH))
+  return Math.round(Math.min(maximum, Math.max(MIN_WIDTH, value)))
+}
+
+function defaultWidth(): number {
+  if (typeof window === "undefined") return 300
+  return clampWidth(window.innerWidth >= 1600 ? 340 : 300)
+}
+
+function savedWidth(): number {
+  try {
+    const value = Number(window.localStorage.getItem(WIDTH_STORAGE))
+    if (Number.isFinite(value) && value > 0) return clampWidth(value)
+  } catch {
+    /* private mode */
+  }
+  return defaultWidth()
 }
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -57,6 +87,107 @@ export function Inspector({
   const [usage, setUsage] = useState<ContextUsage | null>(null)
   const [terminal, setTerminal] = useState<string | null>(null)
   const [terminalBusy, setTerminalBusy] = useState(false)
+  const [width, setWidth] = useState(savedWidth)
+  const widthRef = useRef(width)
+  widthRef.current = width
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
+  const [resizing, setResizing] = useState(false)
+
+  // The window can change size while the Inspector is open: keep the split usable.
+  useEffect(() => {
+    const onResize = () => setWidth((current) => clampWidth(current))
+    window.addEventListener("resize", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [])
+
+  const rememberWidth = (value: number) => {
+    try {
+      window.localStorage.setItem(WIDTH_STORAGE, String(value))
+    } catch {
+      /* private mode */
+    }
+  }
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: widthRef.current }
+    setResizing(true)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const next = clampWidth(current.startWidth + (current.startX - event.clientX))
+    widthRef.current = next
+    setWidth(next)
+  }
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    drag.current = null
+    setResizing(false)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* capture already released */
+    }
+    rememberWidth(widthRef.current)
+  }
+
+  const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+    event.preventDefault()
+    const step = event.shiftKey ? 64 : 24
+    const next = clampWidth(widthRef.current + (event.key === "ArrowLeft" ? step : -step))
+    widthRef.current = next
+    setWidth(next)
+    rememberWidth(next)
+  }
+
+  const resetWidth = () => {
+    const next = defaultWidth()
+    widthRef.current = next
+    setWidth(next)
+    rememberWidth(next)
+  }
+
+  const resizeHandle = (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("Изменить ширину правой панели")}
+      aria-valuenow={Math.round(width)}
+      aria-valuemin={MIN_WIDTH}
+      aria-valuemax={clampWidth(9999)}
+      tabIndex={0}
+      data-testid="inspector-resize"
+      title={t("Потяни, чтобы изменить ширину · двойной клик — сбросить")}
+      onPointerDown={startResize}
+      onPointerMove={moveResize}
+      onPointerUp={endResize}
+      onPointerCancel={endResize}
+      onKeyDown={resizeByKey}
+      onDoubleClick={resetWidth}
+      className="group absolute inset-y-0 -left-2 z-20 w-4 cursor-col-resize touch-none select-none outline-none"
+    >
+      <span
+        className={`absolute inset-y-2 left-1/2 w-[3px] -translate-x-1/2 rounded-full transition-colors ${
+          resizing ? "bg-accent/80" : "bg-transparent group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+        }`}
+      />
+    </div>
+  )
 
   // Exact context breakdown from the service (system prompt, tools, messages).
   useEffect(() => {
@@ -112,13 +243,16 @@ export function Inspector({
 
   if (!session) {
     return (
-      <aside className="hidden w-[300px] shrink-0 xl:block">
-        <div className="glass rounded-2xl p-5">
-          <div className="eyebrow">{t("инспектор")}</div>
-          <p className="mt-3 text-[12.5px] leading-relaxed text-faint">
-            {t(" Выбери сессию, чтобы увидеть модель, токены, стоимость и папку проекта. ")}</p>
-        </div>
-      </aside>
+      <div className="relative hidden shrink-0 xl:flex" style={{ width }}>
+        <aside className="flex min-h-0 w-full flex-col gap-3 overflow-y-auto pb-1">
+          <div className="glass shrink-0 rounded-2xl p-5">
+            <div className="eyebrow">{t("инспектор")}</div>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-faint">
+              {t(" Выбери сессию, чтобы увидеть модель, токены, стоимость и папку проекта. ")}</p>
+          </div>
+        </aside>
+        {resizeHandle}
+      </div>
     )
   }
 
@@ -130,8 +264,9 @@ export function Inspector({
   const children = sessions.filter((item) => item.parentID === session.id)
 
   return (
-    <aside className="hidden w-[300px] shrink-0 flex-col gap-3 xl:flex">
-      <div className="glass rounded-2xl p-4">
+    <div className="relative hidden shrink-0 xl:flex" style={{ width }}>
+      <aside data-testid="inspector-pane" className="scroll-area flex min-h-0 w-full flex-col gap-3 overflow-y-auto pb-1 pr-0.5">
+      <div className="glass shrink-0 rounded-2xl p-4">
         <div className="flex items-center justify-between">
           <span className="eyebrow">{t("сессия")}</span>
           <span className={`flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.12em] ${statusInfo.tone}`}>
@@ -168,7 +303,7 @@ export function Inspector({
         <Row label={t("Обновлена")} value={clock(session.time.updated)} />
       </div>
 
-      <div className="glass rounded-2xl p-4">
+      <div className="glass shrink-0 rounded-2xl p-4">
         <div className="eyebrow">{t("токены")}</div>
         <div className="mt-2.5">
           <Row label={t("вход")} value={compact(tokens.input)} mono />
@@ -327,7 +462,7 @@ export function Inspector({
         ) : null}
       </div>
 
-      <div className="glass rounded-2xl p-4" data-testid="agent-terminal-panel">
+      <div className="glass shrink-0 rounded-2xl p-4" data-testid="agent-terminal-panel">
         <div className="flex items-center justify-between gap-2">
           <span className="eyebrow flex items-center gap-1.5">
             <Terminal size={11} /> {t("терминал агента")}
@@ -343,7 +478,11 @@ export function Inspector({
           </button>
         </div>
         {terminal !== null ? (
-          <div className="mt-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-1.5 font-mono text-[10px] leading-relaxed" data-testid="agent-terminal">
+          <div
+            tabIndex={0}
+            className="mt-2 max-h-72 min-h-16 overflow-y-auto overscroll-contain rounded-lg bg-black/40 p-1.5 font-mono text-[10px] leading-relaxed outline-none focus:border focus:border-accent/30"
+            data-testid="agent-terminal"
+          >
             {terminal.split("\n").map((line, index) => (
               <button
                 key={index}
@@ -368,7 +507,7 @@ export function Inspector({
       </div>
 
       {children.length > 0 && (
-        <div className="glass rounded-2xl p-4">
+        <div className="glass shrink-0 rounded-2xl p-4">
           <div className="eyebrow">{t("субагенты")} · {children.length}</div>
           <div className="mt-2 space-y-1.5">
             {children.map((child) => {
@@ -407,7 +546,9 @@ export function Inspector({
         </div>
       )}
 
-    </aside>
+      </aside>
+      {resizeHandle}
+    </div>
   )
 }
 

@@ -27,6 +27,9 @@ contextBridge.exposeInMainWorld("studio", {
   openSessionWindow: (sessionID) => ipcRenderer.send("studio:session-window", sessionID),
   readClipboard: () => ipcRenderer.invoke("studio:clipboard:read"),
   captureScreen: () => ipcRenderer.invoke("studio:screenshot"),
+  captureRegion: () => ipcRenderer.invoke("studio:screenshot:region"),
+  regionDone: (rect) => ipcRenderer.send("studio:region:done", rect),
+  regionCancel: () => ipcRenderer.send("studio:region:cancel"),
   onQuickTask: (callback) => {
     const handler = () => callback()
     ipcRenderer.on("studio:quick-task", handler)

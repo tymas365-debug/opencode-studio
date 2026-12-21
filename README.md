@@ -1,5 +1,7 @@
 # OpenCode Studio
 
+**English** | [Русский](README.ru.md)
+
 [![Release](https://img.shields.io/github/v/release/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tymas365-debug/opencode-studio/total)](https://github.com/tymas365-debug/opencode-studio/releases)
 [![Stars](https://img.shields.io/github/stars/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio)
@@ -12,7 +14,7 @@ Studio does not replace OpenCode. It shows the real thing: messages, tool calls,
 
 Already using the official OpenCode desktop app? Studio is not a competitor to it — it adds spoken answers, agent questions rendered as cards with choices, search across the whole session history, and a per-session token/cost panel.
 
-**[⬇ Download for Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** - v1.5.6, 391 MB, installs into your user folder without admin rights. Free, MIT.
+**[⬇ Download for Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** - v1.8.0, 474 MB, installs into your user folder without admin rights; the OpenCode engine is included. Free, MIT.
 
 ![OpenCode Studio in action](docs/screenshots/demo.gif)
 

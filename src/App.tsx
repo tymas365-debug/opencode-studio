@@ -26,7 +26,7 @@ import { GithubView } from "./views/GithubView"
 import { PreviewView } from "./views/PreviewView"
 import { InboxView } from "./views/InboxView"
 import { AutonomyView } from "./views/AutonomyView"
-import type { SkillInfo } from "./lib/types"
+import type { Attachment, SkillInfo } from "./lib/types"
 import { queueSkill } from "./lib/skillQueue"
 import { queueCompose } from "./lib/composeQueue"
 import { useAutoDismiss } from "./lib/useAutoDismiss"
@@ -255,9 +255,12 @@ export default function App() {
     // main window may stay minimised: the task is sent, the answer notifies.
     const offSubmit = window.studio?.onQuickTaskSubmit?.((payload) => {
       const text = String(payload?.text ?? "").trim()
-      if (!text) return
+      const attachments = (payload?.attachments ?? [])
+        .filter((item) => item && typeof item.uri === "string" && item.uri.startsWith("data:image/"))
+        .map((item) => ({ uri: item.uri, name: item.name || "screenshot.png", size: item.size, kind: "upload" as const }))
+      if (!text && attachments.length === 0) return
       setView("chats")
-      void studioRef.current.send(text)
+      void studioRef.current.send(text, attachments as Attachment[])
     })
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {

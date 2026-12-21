@@ -1,5 +1,7 @@
 # OpenCode Studio
 
+[English](README.md) | **Русский**
+
 [![Release](https://img.shields.io/github/v/release/tymas365-debug/opencode-studio)](https://github.com/tymas365-debug/opencode-studio/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tymas365-debug/opencode-studio/total)](https://github.com/tymas365-debug/opencode-studio/releases)
 [![Website](https://img.shields.io/badge/website-online-ff3d6e)](https://tymas365-debug.github.io/opencode-studio/)
@@ -8,7 +10,7 @@
 
 Studio ничего не подменяет — она показывает работу настоящего OpenCode: сообщения, вызовы инструментов, токены, сессии и проверки приходят из локального сервиса.
 
-**[⬇ Скачать для Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** — v1.5.6, 391 МБ, ставится в папку пользователя без прав администратора. Бесплатно, MIT.
+**[⬇ Скачать для Windows](https://github.com/tymas365-debug/opencode-studio/releases/latest)** — v1.8.0, 474 МБ, ставится в папку пользователя без прав администратора; движок OpenCode уже внутри. Бесплатно, MIT.
 
 ![OpenCode Studio](docs/screenshots/demo.gif)
 
