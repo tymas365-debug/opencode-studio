@@ -792,6 +792,61 @@ async function githubStatus(cwd) {
   }
 }
 
+/** Project overview for the "My project" block: stars, forks, latest release downloads and traffic. */
+async function githubOverview(cwd) {
+  const version = await runCli("gh", ["--version"], cwd, 5000)
+  if (!version.ok) return { ok: false, error: "gh-not-installed" }
+  const auth = await runCli("gh", ["auth", "status"], cwd, 10000)
+  if (!auth.ok) return { ok: false, error: "not-authenticated" }
+  const repoResult = await runCli("gh", ["api", "repos/{owner}/{repo}"], cwd, 15000)
+  if (!repoResult.ok) {
+    return { ok: false, error: (repoResult.stderr || "repo-not-found").trim().slice(0, 300) }
+  }
+  const repo = parseJson(repoResult.stdout, null)
+  if (!repo) return { ok: false, error: "bad-response" }
+  const [releaseResult, viewsResult, clonesResult] = await Promise.all([
+    runCli("gh", ["api", "repos/{owner}/{repo}/releases/latest"], cwd, 15000),
+    runCli("gh", ["api", "repos/{owner}/{repo}/traffic/views"], cwd, 15000),
+    runCli("gh", ["api", "repos/{owner}/{repo}/traffic/clones"], cwd, 15000),
+  ])
+  const release = releaseResult.ok ? parseJson(releaseResult.stdout, null) : null
+  const views = viewsResult.ok ? parseJson(viewsResult.stdout, null) : null
+  const clones = clonesResult.ok ? parseJson(clonesResult.stdout, null) : null
+  return {
+    ok: true,
+    repo: {
+      nameWithOwner: repo.full_name,
+      url: repo.html_url,
+      description: repo.description || null,
+      stars: Number(repo.stargazers_count) || 0,
+      forks: Number(repo.forks_count) || 0,
+      watchers: Number(repo.subscribers_count) || 0,
+      openIssues: Number(repo.open_issues_count) || 0,
+      pushedAt: repo.pushed_at || null,
+    },
+    release: release
+      ? {
+          tag: release.tag_name,
+          name: release.name || null,
+          url: release.html_url || null,
+          publishedAt: release.published_at || null,
+          downloads: (release.assets || []).map((asset) => ({
+            name: asset.name,
+            count: Number(asset.download_count) || 0,
+            size: Number(asset.size) || 0,
+          })),
+        }
+      : null,
+    traffic:
+      views || clones
+        ? {
+            views: views ? { count: Number(views.count) || 0, uniques: Number(views.uniques) || 0 } : null,
+            clones: clones ? { count: Number(clones.count) || 0, uniques: Number(clones.uniques) || 0 } : null,
+          }
+        : null,
+  }
+}
+
 async function githubPulls(cwd) {
   const result = await runCli(
     "gh",
@@ -1226,6 +1281,12 @@ export function localApi() {
         const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
         if (!cwd) return json(res, 400, { error: "bad-cwd" })
         return json(res, 200, await githubStatus(cwd))
+      }
+
+      if (url === "/local/github/overview" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await githubOverview(cwd))
       }
 
       if (url === "/local/github/pulls" && req.method === "GET") {

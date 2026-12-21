@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
+  Activity,
   CircleAlert,
   CircleCheck,
   CircleDot,
+  Download,
   ExternalLink,
+  Eye,
+  GitFork,
   GitPullRequest,
   Loader2,
   Play,
   RefreshCw,
   Send,
   Sparkles,
+  Star,
   Terminal,
   GitBranch,
 } from "lucide-react"
@@ -20,11 +25,13 @@ import {
   type CheckScript,
   type GitChanges,
   type GithubCheck,
+  type GithubOverview,
   type GithubPull,
   type GithubStatus,
 } from "../lib/local"
 import { relativeTime } from "../lib/format"
 import { t } from "../lib/i18n"
+import { ProjectBrowser } from "../components/ProjectBrowser"
 
 
 type Tone = "ok" | "bad" | "warn" | "muted"
@@ -59,6 +66,18 @@ function checkLabel(check: GithubCheck): string {
   return check.name || check.context || t("проверка")
 }
 
+function Stat({ icon: Icon, label, value }: { icon: typeof Star; label: string; value: number | string }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-line bg-white/[0.03] px-3 py-2">
+      <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
+        <Icon size={11} className="shrink-0" />
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-1 font-display text-[18px] font-semibold tracking-tight text-text">{value}</div>
+    </div>
+  )
+}
+
 export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendToAgent: (text: string) => void }) {
   const [cwd, setCwd] = useState(() => {
     try {
@@ -85,6 +104,8 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const [gitNote, setGitNote] = useState<string | null>(null)
   const [checks, setChecks] = useState<CheckScript[]>([])
   const [repos, setRepos] = useState<string[]>([])
+  const [overview, setOverview] = useState<GithubOverview | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(false)
   const [running, setRunning] = useState<string | null>(null)
   const [checkResult, setCheckResult] = useState<{ name: string; result: CheckResult } | null>(null)
 
@@ -92,6 +113,7 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
     if (!cwd) return
     setLoading(true)
     setError(null)
+    setOverview(null)
     try {
       const next = await local.githubStatus(cwd)
       setStatus(next)
@@ -123,11 +145,18 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
       const found = await local.checks(cwd).catch(() => null)
       setChecks(found?.checks ?? [])
       if (next.installed && next.authenticated && next.repo) {
+        setOverviewLoading(true)
+        void local
+          .githubOverview(cwd)
+          .then((value) => setOverview(value))
+          .catch((cause) => setOverview({ ok: false, error: cause instanceof Error ? cause.message : "overview-failed" }))
+          .finally(() => setOverviewLoading(false))
         const list = await local.githubPulls(cwd)
         setPulls(list.pulls ?? [])
         if (!list.ok && list.error) setError(list.error)
       } else {
         setPulls([])
+        setOverviewLoading(false)
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("GitHub не ответил"))
@@ -214,6 +243,9 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const repo = status?.repo
   const authMissing = status && status.installed && !status.authenticated
   const ghMissing = status && !status.installed
+  const releaseDownloads = overview?.release
+    ? overview.release.downloads.reduce((total, asset) => total + asset.count, 0)
+    : null
 
   return (
     <div tabIndex={0} className="scroll-area min-h-0 flex-1 overflow-y-auto px-6 pb-6 outline-none xl:px-8">
@@ -462,6 +494,84 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
         )}
 
         {error && <p className="mt-3 font-mono text-[11px] text-bad">{error}</p>}
+      </section>
+
+      <section className="glass mt-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="eyebrow flex items-center gap-2">
+            <Star size={12} />
+            {t("Мой проект")}
+          </div>
+          <div className="flex min-w-0 items-center gap-2 font-mono text-[10.5px] text-faint">
+            {overviewLoading && <Loader2 size={11} className="shrink-0 animate-spin text-accent" />}
+            {overview?.repo?.description && (
+              <span className="max-w-[460px] truncate" title={overview.repo.description}>
+                {overview.repo.description}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {overview?.ok && overview.repo ? (
+          <>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+              <Stat icon={Star} label={t("звёзды")} value={overview.repo.stars} />
+              <Stat icon={GitFork} label={t("форки")} value={overview.repo.forks} />
+              <Stat icon={Eye} label={t("наблюдатели")} value={overview.repo.watchers} />
+              <Stat icon={CircleDot} label={t("открытые задачи")} value={overview.repo.openIssues} />
+              <Stat icon={Download} label={t("скачивания релиза")} value={releaseDownloads ?? "—"} />
+              <Stat
+                icon={Activity}
+                label={t("просмотры за 14 дней")}
+                value={overview.traffic?.views ? overview.traffic.views.count : "—"}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
+              {overview.release ? (
+                <span>
+                  {t("Последний релиз")}:{" "}
+                  <span className="font-mono text-text/85">{overview.release.tag}</span>
+                  {overview.release.publishedAt
+                    ? ` · ${new Date(overview.release.publishedAt).toLocaleDateString()}`
+                    : ""}
+                </span>
+              ) : (
+                <span>{t("Релизов пока нет")}</span>
+              )}
+              {overview.release?.downloads?.length ? (
+                <span className="font-mono text-[10.5px] text-faint">
+                  {overview.release.downloads.map((asset) => `${asset.name}: ${asset.count}`).join(" · ")}
+                </span>
+              ) : null}
+              {overview.traffic?.views && (
+                <span className="font-mono text-[10.5px] text-faint">
+                  {t("просмотры")}: {overview.traffic.views.count} ({overview.traffic.views.uniques})
+                  {overview.traffic.clones
+                    ? ` · ${t("клоны")}: ${overview.traffic.clones.count} (${overview.traffic.clones.uniques})`
+                    : ""}
+                </span>
+              )}
+              {overview.repo.pushedAt && (
+                <span className="font-mono text-[10.5px] text-faint">
+                  {t("последний push")}: {relativeTime(Date.parse(overview.repo.pushedAt))}
+                </span>
+              )}
+            </div>
+          </>
+        ) : overview?.error ? (
+          <p className="mt-2 text-[11.5px] text-faint">
+            {t("Статистика GitHub недоступна: {error}", { error: overview.error })}
+          </p>
+        ) : !repo ? (
+          <p className="mt-2 text-[11.5px] leading-relaxed text-faint">
+            {t("Выбери папку проекта — здесь появятся звёзды, скачивания и встроенная страница репозитория.")}
+          </p>
+        ) : null}
+
+        <ProjectBrowser
+          repoUrl={repo?.url ?? overview?.repo?.url ?? null}
+          repoName={repo?.nameWithOwner ?? overview?.repo?.nameWithOwner ?? null}
+        />
       </section>
 
       <section className="glass mt-3 rounded-2xl p-4">

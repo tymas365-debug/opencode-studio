@@ -216,6 +216,38 @@ export interface GithubStatus {
   dirty?: number
 }
 
+export interface GithubReleaseDownload {
+  name: string
+  count: number
+  size?: number
+}
+
+export interface GithubOverview {
+  ok: boolean
+  error?: string
+  repo?: {
+    nameWithOwner: string
+    url: string
+    description?: string | null
+    stars: number
+    forks: number
+    watchers: number
+    openIssues: number
+    pushedAt?: string | null
+  }
+  release?: {
+    tag: string
+    name?: string | null
+    url?: string | null
+    publishedAt?: string | null
+    downloads: GithubReleaseDownload[]
+  } | null
+  traffic?: {
+    views?: { count: number; uniques: number } | null
+    clones?: { count: number; uniques: number } | null
+  } | null
+}
+
 import { studioHeaders } from "./token"
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -440,6 +472,7 @@ export const local = {
       body: JSON.stringify({ model }),
     }),
   githubStatus: (cwd: string) => call<GithubStatus>(`/local/github/status?cwd=${encodeURIComponent(cwd)}`),
+  githubOverview: (cwd: string) => call<GithubOverview>(`/local/github/overview?cwd=${encodeURIComponent(cwd)}`),
   gitChanges: (cwd: string) => call<GitChanges>(`/local/git/changes?cwd=${encodeURIComponent(cwd)}`),
   gitRepos: (cwd: string) =>
     call<{ ok: boolean; repos?: string[]; error?: string }>(`/local/git/repos?cwd=${encodeURIComponent(cwd)}`),
