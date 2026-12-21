@@ -62,7 +62,7 @@ new Promise((resolve) => {
 `
 
 export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) => void }) {
-  const [url, setUrl] = useState("http://localhost:5173")
+  const [url, setUrl] = useState("https://www.google.com/")
   const [loading, setLoading] = useState(false)
   const [ready, setReady] = useState(false)
   const [picked, setPicked] = useState<Picked | null>(null)

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +33,37 @@ import { t } from "../lib/i18n"
 
 /** The package the pane's pages live in: cookies and sign-ins survive restarts. */
 const PARTITION = "persist:studio-browser"
+
+/** Width of the browser beside the chat, remembered between runs. */
+const WIDTH_STORAGE = "ocstudio.browserWidth"
+const MIN_WIDTH = 260
+const MIN_CHAT_WIDTH = 340
+
+/** Keeps the pane within the window while leaving the chat enough room. */
+function clampWidth(value: number): number {
+  if (typeof window === "undefined") return Math.round(value)
+  const viewport = window.innerWidth
+  const padding = viewport >= 1280 ? 64 : 48
+  const sessions = viewport >= 1024 ? 286 + 12 : 0
+  const available = viewport - padding - sessions - 12
+  const maximum = Math.max(MIN_WIDTH, Math.min(900, available - MIN_CHAT_WIDTH))
+  return Math.round(Math.min(maximum, Math.max(MIN_WIDTH, value)))
+}
+
+function defaultWidth(): number {
+  if (typeof window === "undefined") return 440
+  return clampWidth(window.innerWidth >= 1280 ? 440 : window.innerWidth >= 1024 ? 400 : 340)
+}
+
+function savedWidth(): number {
+  try {
+    const value = Number(window.localStorage.getItem(WIDTH_STORAGE))
+    if (Number.isFinite(value) && value > 0) return clampWidth(value)
+  } catch {
+    /* private mode */
+  }
+  return defaultWidth()
+}
 
 /** Electron strips its own name from the agent; sites mistake it for an unsupported browser. */
 function browserUserAgent(): string {
@@ -189,6 +227,80 @@ export function BrowserPane({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState(activeTab?.url ?? "")
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [failure, setFailure] = useState<Record<string, string | null>>({})
+  const [width, setWidth] = useState(savedWidth)
+  const widthRef = useRef(width)
+  widthRef.current = width
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
+  const [resizing, setResizing] = useState(false)
+
+  // The window can change size while the pane is open: keep the split usable.
+  useEffect(() => {
+    const onResize = () => setWidth((current) => clampWidth(current))
+    window.addEventListener("resize", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [])
+
+  const rememberWidth = (value: number) => {
+    try {
+      window.localStorage.setItem(WIDTH_STORAGE, String(value))
+    } catch {
+      /* private mode */
+    }
+  }
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: widthRef.current }
+    setResizing(true)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const next = clampWidth(current.startWidth + (current.startX - event.clientX))
+    widthRef.current = next
+    setWidth(next)
+  }
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    drag.current = null
+    setResizing(false)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* capture already released */
+    }
+    rememberWidth(widthRef.current)
+  }
+
+  const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+    event.preventDefault()
+    const step = event.shiftKey ? 64 : 24
+    const next = clampWidth(widthRef.current + (event.key === "ArrowLeft" ? step : -step))
+    widthRef.current = next
+    setWidth(next)
+    rememberWidth(next)
+  }
+
+  const resetWidth = () => {
+    const next = defaultWidth()
+    widthRef.current = next
+    setWidth(next)
+    rememberWidth(next)
+  }
 
   const onURL = useCallback((id: string, url: string) => updateBrowserTab(id, { url }), [])
   const onTitle = useCallback((id: string, title: string) => updateBrowserTab(id, { title }), [])
@@ -269,7 +381,10 @@ export function BrowserPane({ onClose }: { onClose: () => void }) {
   const activeLoading = activeTab ? Boolean(loading[activeTab.id]) : false
 
   return (
-    <aside className="glass flex min-h-0 w-[340px] shrink-0 flex-col overflow-hidden rounded-2xl lg:w-[400px] xl:w-[440px]">
+    <div className="relative flex min-h-0 shrink-0" style={{ width }}>
+      <aside
+        className={`glass flex min-h-0 w-full flex-col overflow-hidden rounded-2xl ${resizing ? "pointer-events-none" : ""}`}
+      >
       <div className="flex items-center gap-1 border-b border-line px-1.5 py-1.5">
         <div role="tablist" aria-label={t("Вкладки браузера")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {state.tabs.map((tab) => {
@@ -438,6 +553,30 @@ export function BrowserPane({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </div>
-    </aside>
+      </aside>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t("Изменить ширину браузера")}
+        aria-valuenow={Math.round(width)}
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={clampWidth(9999)}
+        tabIndex={0}
+        title={t("Потяни, чтобы изменить ширину · двойной клик — сбросить")}
+        onPointerDown={startResize}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onKeyDown={resizeByKey}
+        onDoubleClick={resetWidth}
+        className="group absolute inset-y-0 -left-2 z-20 w-4 cursor-col-resize touch-none select-none outline-none"
+      >
+        <span
+          className={`absolute inset-y-2 left-1/2 w-[3px] -translate-x-1/2 rounded-full transition-colors ${
+            resizing ? "bg-accent/80" : "bg-transparent group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+          }`}
+        />
+      </div>
+    </div>
   )
 }
