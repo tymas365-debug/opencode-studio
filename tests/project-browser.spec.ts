@@ -128,6 +128,112 @@ test.describe("My project block in GitHub", () => {
     await expect(page.getByRole("textbox", { name: "Project page address" })).toHaveValue(repoUrl)
   })
 
+  test("the embedded browser height can be dragged, remembered and reset", async ({ page }) => {
+    await mockStudio(page)
+    await mockGithub(page)
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem("ocstudio.onboarded", "1")
+        window.localStorage.setItem("ocstudio.lang", "en")
+      } catch {
+        /* private mode */
+      }
+    })
+    await page.goto("/")
+    await page.locator('nav button[aria-label="GitHub"]').click()
+
+    const handle = page.getByRole("separator", { name: "Resize the window height" })
+    await handle.scrollIntoViewIfNeeded()
+    const viewport = handle.locator("xpath=preceding-sibling::div[1]")
+    const before = Math.round((await viewport.boundingBox())?.height ?? 0)
+    const box = await handle.boundingBox()
+    expect(box).not.toBeNull()
+
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2 + 80, { steps: 6 })
+    await page.mouse.up()
+
+    await expect.poll(async () => Math.round((await viewport.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(before + 74)
+    const after = Math.round((await viewport.boundingBox())?.height ?? 0)
+    const saved = await page.evaluate(() => Number(window.localStorage.getItem("ocstudio.githubBrowserHeight")))
+    expect(Math.abs(saved - after)).toBeLessThanOrEqual(1)
+
+    await page.reload()
+    await page.locator('nav button[aria-label="GitHub"]').click()
+    const handleAgain = page.getByRole("separator", { name: "Resize the window height" })
+    await handleAgain.scrollIntoViewIfNeeded()
+    const restored = Math.round((await handleAgain.locator("xpath=preceding-sibling::div[1]").boundingBox())?.height ?? 0)
+    expect(Math.abs(restored - saved)).toBeLessThanOrEqual(1)
+
+    await handleAgain.focus()
+    await page.keyboard.press("ArrowUp")
+    await expect.poll(async () => Math.round((await handleAgain.locator("xpath=preceding-sibling::div[1]").boundingBox())?.height ?? 0)).toBe(restored - 24)
+    await handleAgain.dblclick()
+    await expect.poll(async () => Math.round((await handleAgain.locator("xpath=preceding-sibling::div[1]").boundingBox())?.height ?? 0)).toBe(420)
+  })
+
+  test("pull request panels can be resized by width and height", async ({ page }) => {
+    await mockStudio(page)
+    await mockGithub(page)
+    await page.route("**/local/github/pulls*", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          pulls: [
+            {
+              number: 1,
+              title: "Test pull request",
+              state: "OPEN",
+              headRefName: "feature",
+              url: "https://github.com/tester/demo/pull/1",
+              updatedAt: new Date().toISOString(),
+              statusCheckRollup: [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }],
+            },
+          ],
+        },
+      }),
+    )
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem("ocstudio.onboarded", "1")
+        window.localStorage.setItem("ocstudio.lang", "en")
+      } catch {
+        /* private mode */
+      }
+    })
+    await page.goto("/")
+    await page.locator('nav button[aria-label="GitHub"]').click()
+    await expect(page.getByText("#1 Test pull request")).toBeVisible()
+
+    const widthHandle = page.getByRole("separator", { name: "Resize the pull request list" })
+    await widthHandle.scrollIntoViewIfNeeded()
+    const list = widthHandle.locator("xpath=preceding-sibling::section[1]")
+    const listBefore = Math.round((await list.boundingBox())?.width ?? 0)
+    const box = await widthHandle.boundingBox()
+    expect(box).not.toBeNull()
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + 60)
+    await page.mouse.down()
+    await page.mouse.move(box!.x + box!.width / 2 + 90, box!.y + 60, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.round((await list.boundingBox())?.width ?? 0)).toBeGreaterThanOrEqual(listBefore + 80)
+    expect(await page.evaluate(() => Number(window.localStorage.getItem("ocstudio.githubPrSplit")))).toBeGreaterThan(50)
+
+    const heightHandle = page.getByRole("separator", { name: "Resize the pull requests panel" })
+    await heightHandle.scrollIntoViewIfNeeded()
+    const row = heightHandle.locator("xpath=preceding-sibling::div[1]")
+    const rowBefore = Math.round((await row.boundingBox())?.height ?? 0)
+    const hbox = await heightHandle.boundingBox()
+    expect(hbox).not.toBeNull()
+    await page.mouse.move(hbox!.x + hbox!.width / 2, hbox!.y + hbox!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(hbox!.x + hbox!.width / 2, hbox!.y + hbox!.height / 2 + 70, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.round((await row.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(rowBefore + 60)
+    const savedHeight = await page.evaluate(() => Number(window.localStorage.getItem("ocstudio.githubPrHeight")))
+    expect(savedHeight).toBeGreaterThan(rowBefore + 60)
+  })
+
   test("a page can be pinned as the project home and survives a reload", async ({ page }) => {
     await mockStudio(page)
     await mockGithub(page)

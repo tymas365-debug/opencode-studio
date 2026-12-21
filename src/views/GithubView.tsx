@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
 import {
   Activity,
   CircleAlert,
@@ -66,6 +75,43 @@ function checkLabel(check: GithubCheck): string {
   return check.name || check.context || t("проверка")
 }
 
+const PR_SPLIT_KEY = "ocstudio.githubPrSplit"
+const PR_HEIGHT_KEY = "ocstudio.githubPrHeight"
+const PR_SPLIT_DEFAULT = 50
+const PR_SPLIT_MIN = 28
+const PR_SPLIT_MAX = 72
+const PR_HEIGHT_DEFAULT = 420
+const PR_HEIGHT_MIN = 220
+
+function clampPrSplit(value: number): number {
+  if (!Number.isFinite(value)) return PR_SPLIT_DEFAULT
+  return Math.min(PR_SPLIT_MAX, Math.max(PR_SPLIT_MIN, Math.round(value)))
+}
+
+function clampPrHeight(value: number): number {
+  if (typeof window === "undefined") return Math.round(value)
+  const maximum = Math.max(PR_HEIGHT_MIN, Math.min(1200, window.innerHeight - 160))
+  return Math.round(Math.min(maximum, Math.max(PR_HEIGHT_MIN, value)))
+}
+
+function readStoredNumber(key: string): number | null {
+  try {
+    const value = Number(window.localStorage.getItem(key))
+    if (Number.isFinite(value) && value > 0) return value
+  } catch {
+    /* private mode */
+  }
+  return null
+}
+
+function storeNumber(key: string, value: number) {
+  try {
+    window.localStorage.setItem(key, String(value))
+  } catch {
+    /* private mode */
+  }
+}
+
 function Stat({ icon: Icon, label, value }: { icon: typeof Star; label: string; value: number | string }) {
   return (
     <div className="min-w-0 rounded-xl border border-line bg-white/[0.03] px-3 py-2">
@@ -107,6 +153,133 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const [overview, setOverview] = useState<GithubOverview | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(false)
   const [running, setRunning] = useState<string | null>(null)
+  const [prSplit, setPrSplit] = useState(() => clampPrSplit(readStoredNumber(PR_SPLIT_KEY) ?? PR_SPLIT_DEFAULT))
+  const prSplitRef = useRef(prSplit)
+  prSplitRef.current = prSplit
+  const [prHeight, setPrHeight] = useState(() => clampPrHeight(readStoredNumber(PR_HEIGHT_KEY) ?? PR_HEIGHT_DEFAULT))
+  const prHeightRef = useRef(prHeight)
+  prHeightRef.current = prHeight
+  const prBox = useRef<HTMLDivElement>(null)
+  const prWidthDrag = useRef<{ pointerId: number; startX: number; startWidth: number; totalWidth: number } | null>(null)
+  const prHeightDrag = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
+  const [resizingPr, setResizingPr] = useState<"width" | "height" | null>(null)
+
+  useEffect(() => {
+    const onResize = () => setPrHeight((current) => clampPrHeight(current))
+    window.addEventListener("resize", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [])
+
+  const startPrWidth = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    const container = prBox.current
+    if (!container) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const list = container.firstElementChild as HTMLElement | null
+    prWidthDrag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: list?.getBoundingClientRect().width ?? 0,
+      totalWidth: container.getBoundingClientRect().width,
+    }
+    setResizingPr("width")
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }
+
+  const movePrWidth = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = prWidthDrag.current
+    if (!drag || drag.pointerId !== event.pointerId || drag.totalWidth <= 0) return
+    const next = clampPrSplit(((drag.startWidth + (event.clientX - drag.startX)) / drag.totalWidth) * 100)
+    prSplitRef.current = next
+    setPrSplit(next)
+  }
+
+  const endPrWidth = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = prWidthDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    prWidthDrag.current = null
+    setResizingPr(null)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* capture already released */
+    }
+    storeNumber(PR_SPLIT_KEY, prSplitRef.current)
+  }
+
+  const widthByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+    event.preventDefault()
+    const step = event.shiftKey ? 10 : 4
+    const next = clampPrSplit(prSplitRef.current + (event.key === "ArrowRight" ? step : -step))
+    prSplitRef.current = next
+    setPrSplit(next)
+    storeNumber(PR_SPLIT_KEY, next)
+  }
+
+  const resetPrSplit = () => {
+    prSplitRef.current = PR_SPLIT_DEFAULT
+    setPrSplit(PR_SPLIT_DEFAULT)
+    storeNumber(PR_SPLIT_KEY, PR_SPLIT_DEFAULT)
+  }
+
+  const startPrHeight = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    prHeightDrag.current = { pointerId: event.pointerId, startY: event.clientY, startHeight: prHeightRef.current }
+    setResizingPr("height")
+    document.body.style.cursor = "row-resize"
+    document.body.style.userSelect = "none"
+  }
+
+  const movePrHeight = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = prHeightDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const next = clampPrHeight(drag.startHeight + (event.clientY - drag.startY))
+    prHeightRef.current = next
+    setPrHeight(next)
+  }
+
+  const endPrHeight = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = prHeightDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    prHeightDrag.current = null
+    setResizingPr(null)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* capture already released */
+    }
+    storeNumber(PR_HEIGHT_KEY, prHeightRef.current)
+  }
+
+  const heightByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+    event.preventDefault()
+    const step = event.shiftKey ? 64 : 24
+    const next = clampPrHeight(prHeightRef.current + (event.key === "ArrowDown" ? step : -step))
+    prHeightRef.current = next
+    setPrHeight(next)
+    storeNumber(PR_HEIGHT_KEY, next)
+  }
+
+  const resetPrHeight = () => {
+    const next = clampPrHeight(PR_HEIGHT_DEFAULT)
+    prHeightRef.current = next
+    setPrHeight(next)
+    storeNumber(PR_HEIGHT_KEY, next)
+  }
   const [checkResult, setCheckResult] = useState<{ name: string; result: CheckResult } | null>(null)
 
   const load = useCallback(async () => {
@@ -666,12 +839,17 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
       </section>
 
       {status?.authenticated && repo && (
-        <div className="mt-3 grid gap-3 xl:grid-cols-[1fr_1fr]">
-          <section className="glass overflow-hidden rounded-2xl">
+        <div className="mt-3">
+          <div
+            ref={prBox}
+            className="flex flex-col gap-3 xl:h-[var(--pr-height)] xl:flex-row xl:items-stretch xl:gap-0"
+            style={{ "--pr-height": `${prHeight}px`, "--pr-split": `${prSplit}%` } as CSSProperties}
+          >
+          <section className="glass flex min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-2xl xl:w-[var(--pr-split)] xl:shrink-0">
             <div className="border-b border-line px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
               {t("пул-реквесты")} · {pulls.length}
             </div>
-            <div className="max-h-[420px] overflow-y-auto">
+            <div className="max-h-[420px] overflow-y-auto xl:max-h-none xl:min-h-0 xl:flex-1">
               {pulls.length === 0 && <p className="px-4 py-8 text-center text-[12px] text-faint">{t("PR пока нет.")}</p>}
               {pulls.map((pull) => {
                 const summary = checkSummary(pull)
@@ -708,7 +886,31 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
             </div>
           </section>
 
-          <section className="glass rounded-2xl p-4">
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t("Изменить ширину списка пул-реквестов")}
+            aria-valuenow={Math.round(prSplit)}
+            aria-valuemin={PR_SPLIT_MIN}
+            aria-valuemax={PR_SPLIT_MAX}
+            tabIndex={0}
+            title={t("Потяни, чтобы изменить ширину · двойной клик — сбросить")}
+            onPointerDown={startPrWidth}
+            onPointerMove={movePrWidth}
+            onPointerUp={endPrWidth}
+            onPointerCancel={endPrWidth}
+            onKeyDown={widthByKey}
+            onDoubleClick={resetPrSplit}
+            className="group relative hidden w-3 shrink-0 cursor-col-resize touch-none select-none items-stretch justify-center outline-none xl:flex"
+          >
+            <span
+              className={`absolute inset-y-2 left-1/2 w-[3px] -translate-x-1/2 rounded-full transition-colors ${
+                resizingPr === "width" ? "bg-accent/80" : "bg-transparent group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+              }`}
+            />
+          </div>
+
+          <section className="glass min-w-0 flex-1 overflow-y-auto rounded-2xl p-4">
             {!current && <p className="py-8 text-center text-[12px] text-faint">{t("Выбери PR слева.")}</p>}
             {current && (
               <>
@@ -777,6 +979,31 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
               </>
             )}
           </section>
+          </div>
+
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t("Изменить высоту блока пул-реквестов")}
+            aria-valuenow={Math.round(prHeight)}
+            aria-valuemin={PR_HEIGHT_MIN}
+            aria-valuemax={clampPrHeight(99999)}
+            tabIndex={0}
+            title={t("Потяни, чтобы изменить высоту · двойной клик — сбросить")}
+            onPointerDown={startPrHeight}
+            onPointerMove={movePrHeight}
+            onPointerUp={endPrHeight}
+            onPointerCancel={endPrHeight}
+            onKeyDown={heightByKey}
+            onDoubleClick={resetPrHeight}
+            className="group mt-1 hidden h-4 cursor-row-resize touch-none select-none items-center justify-center rounded-md outline-none xl:flex"
+          >
+            <span
+              className={`h-[3px] w-10 rounded-full transition-colors ${
+                resizingPr === "height" ? "bg-accent/80" : "bg-line group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+              }`}
+            />
+          </div>
         </div>
       )}
 

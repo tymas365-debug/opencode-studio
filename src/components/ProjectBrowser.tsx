@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
 import { ArrowLeft, ArrowRight, ExternalLink, Home, Loader2, Pin, PinOff, RefreshCw, TriangleAlert } from "lucide-react"
 import { t } from "../lib/i18n"
 
@@ -34,6 +41,27 @@ function readHome(key: string, fallback: string): string {
   return fallback
 }
 
+/** Height of the embedded project page, remembered between runs. */
+const HEIGHT_KEY = "ocstudio.githubBrowserHeight"
+const DEFAULT_HEIGHT = 420
+const MIN_HEIGHT = 220
+
+function clampHeight(value: number): number {
+  if (typeof window === "undefined") return Math.round(value)
+  const maximum = Math.max(MIN_HEIGHT, Math.min(1400, window.innerHeight - 160))
+  return Math.round(Math.min(maximum, Math.max(MIN_HEIGHT, value)))
+}
+
+function savedHeight(): number {
+  try {
+    const value = Number(window.localStorage.getItem(HEIGHT_KEY))
+    if (Number.isFinite(value) && value > 0) return clampHeight(value)
+  } catch {
+    /* private mode */
+  }
+  return clampHeight(DEFAULT_HEIGHT)
+}
+
 interface Guest extends HTMLElement {
   loadURL: (url: string) => void
   goBack: () => void
@@ -67,9 +95,82 @@ export function ProjectBrowser({ repoUrl, repoName }: { repoUrl?: string | null;
   const [loading, setLoading] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [height, setHeight] = useState(savedHeight)
+  const heightRef = useRef(height)
+  heightRef.current = height
+  const heightDrag = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
+  const [resizingHeight, setResizingHeight] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const guest = useRef<Guest | null>(null)
   const projectStamp = useRef(`${key}|${fallback}`)
+
+  useEffect(() => {
+    const onResize = () => setHeight((current) => clampHeight(current))
+    window.addEventListener("resize", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [])
+
+  const rememberHeight = (value: number) => {
+    try {
+      window.localStorage.setItem(HEIGHT_KEY, String(value))
+    } catch {
+      /* private mode */
+    }
+  }
+
+  const startHeightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    heightDrag.current = { pointerId: event.pointerId, startY: event.clientY, startHeight: heightRef.current }
+    setResizingHeight(true)
+    document.body.style.cursor = "row-resize"
+    document.body.style.userSelect = "none"
+  }
+
+  const moveHeightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = heightDrag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const next = clampHeight(current.startHeight + (event.clientY - current.startY))
+    heightRef.current = next
+    setHeight(next)
+  }
+
+  const endHeightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = heightDrag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    heightDrag.current = null
+    setResizingHeight(false)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* capture already released */
+    }
+    rememberHeight(heightRef.current)
+  }
+
+  const heightByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+    event.preventDefault()
+    const step = event.shiftKey ? 64 : 24
+    const next = clampHeight(heightRef.current + (event.key === "ArrowDown" ? step : -step))
+    heightRef.current = next
+    setHeight(next)
+    rememberHeight(next)
+  }
+
+  const resetHeight = () => {
+    const next = clampHeight(DEFAULT_HEIGHT)
+    heightRef.current = next
+    setHeight(next)
+    rememberHeight(next)
+  }
 
   const navigate = useCallback((raw: string) => {
     const target = normalizeUrl(raw)
@@ -351,7 +452,10 @@ export function ProjectBrowser({ repoUrl, repoName }: { repoUrl?: string | null;
         </div>
       )}
 
-      <div className="relative h-[420px] bg-[#0b0910]">
+      <div
+        className={`relative bg-[#0b0910] ${resizingHeight ? "pointer-events-none" : ""}`}
+        style={{ height }}
+      >
         {!electron && (
           <iframe
             key={url}
@@ -380,6 +484,30 @@ export function ProjectBrowser({ repoUrl, repoName }: { repoUrl?: string | null;
             </button>
           </div>
         )}
+      </div>
+
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t("Изменить высоту окна")}
+        aria-valuenow={Math.round(height)}
+        aria-valuemin={MIN_HEIGHT}
+        aria-valuemax={clampHeight(99999)}
+        tabIndex={0}
+        title={t("Потяни, чтобы изменить высоту · двойной клик — сбросить")}
+        onPointerDown={startHeightResize}
+        onPointerMove={moveHeightResize}
+        onPointerUp={endHeightResize}
+        onPointerCancel={endHeightResize}
+        onKeyDown={heightByKey}
+        onDoubleClick={resetHeight}
+        className="group flex h-4 cursor-row-resize touch-none select-none items-center justify-center border-t border-line bg-white/[0.02] outline-none"
+      >
+        <span
+          className={`h-[3px] w-10 rounded-full transition-colors ${
+            resizingHeight ? "bg-accent/80" : "bg-line group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+          }`}
+        />
       </div>
     </div>
   )

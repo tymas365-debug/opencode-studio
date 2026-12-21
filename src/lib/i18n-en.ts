@@ -1080,4 +1080,8 @@ export const EN: Record<string, string> = {
   "Страница закреплена как домашняя": "Pinned as the home page",
   "Вернуть страницу проекта по умолчанию": "Restore the default project page",
   "быстрые ссылки": "quick links",
+  "Изменить высоту окна": "Resize the window height",
+  "Потяни, чтобы изменить высоту · двойной клик — сбросить": "Drag to resize the height · double-click to reset",
+  "Изменить ширину списка пул-реквестов": "Resize the pull request list",
+  "Изменить высоту блока пул-реквестов": "Resize the pull requests panel",
 };
