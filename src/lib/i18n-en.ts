@@ -332,6 +332,9 @@ export const EN: Record<string, string> = {
     "The OpenCode service is a separate process, so the window can be minimized or hidden: sessions, tools and history keep working here.",
   "Изменить ширину браузера": "Resize the browser pane",
   "Потяни, чтобы изменить ширину · двойной клик — сбросить": "Drag to resize · double-click to reset",
+  "В этой папке нет git-репозитория": "There is no git repository in this folder",
+  "GitHub смотрит на папку {cwd}. Укажи папку проекта с репозиторием — или выбери из найденных рядом.":
+    "GitHub is looking at {cwd}. Point it to the project folder with a repository — or pick one found nearby.",
   "Сервис OpenCode ещё не запущен — Studio поднимет его сама при старте.":
     "The OpenCode service is not running yet — Studio will start it automatically.",
   "OpenCode CLI не найден. Установи OpenCode для Windows — Studio запускает его фоновый сервис без окна.":

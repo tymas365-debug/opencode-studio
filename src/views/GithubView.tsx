@@ -84,6 +84,7 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const [gitBusy, setGitBusy] = useState(false)
   const [gitNote, setGitNote] = useState<string | null>(null)
   const [checks, setChecks] = useState<CheckScript[]>([])
+  const [repos, setRepos] = useState<string[]>([])
   const [running, setRunning] = useState<string | null>(null)
   const [checkResult, setCheckResult] = useState<{ name: string; result: CheckResult } | null>(null)
 
@@ -94,6 +95,29 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
     try {
       const next = await local.githubStatus(cwd)
       setStatus(next)
+      // A plain folder such as the home directory has no repository. Look for
+      // repositories nearby; a single match is opened automatically so the
+      // screen never looks empty just because of the default folder.
+      let nearby: string[] = []
+      if (!next.repo) {
+        nearby = await local
+          .gitRepos(cwd)
+          .then((result) => result.repos ?? [])
+          .catch(() => [])
+        if (nearby.length === 1 && nearby[0] !== cwd) {
+          const target = nearby[0]
+          setRepos([])
+          setPath(target)
+          setCwd(target)
+          try {
+            window.localStorage.setItem("ocstudio.githubCwd", target)
+          } catch {
+            /* private mode */
+          }
+          return
+        }
+      }
+      setRepos(nearby)
       // Both blocks work without gh: plain git and npm in the folder.
       setChanges(await local.gitChanges(cwd).catch(() => null))
       const found = await local.checks(cwd).catch(() => null)
@@ -131,15 +155,20 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
     }
   }, [studio.activeSession?.location?.directory, studio.directory])
 
-  const applyPath = () => {
-    const next = path.trim()
-    if (!next) return
+  const chooseRepo = (next: string) => {
+    setPath(next)
     setCwd(next)
     try {
       window.localStorage.setItem("ocstudio.githubCwd", next)
     } catch {
       /* private mode */
     }
+  }
+
+  const applyPath = () => {
+    const next = path.trim()
+    if (!next) return
+    chooseRepo(next)
   }
 
   const current = useMemo(() => pulls.find((pull) => pull.number === selected) ?? pulls[0] ?? null, [pulls, selected])
@@ -302,6 +331,32 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
             >
               {t("Скачать GitHub CLI")}
             </a>
+          </div>
+        )}
+
+        {status && !repo && !ghMissing && !authMissing && (
+          <div className="mt-4 rounded-xl border border-warn/30 bg-warn/[0.06] p-3">
+            <div className="text-[12px] text-warn">{t("В этой папке нет git-репозитория")}</div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-faint">
+              {t("GitHub смотрит на папку {cwd}. Укажи папку проекта с репозиторием — или выбери из найденных рядом.", {
+                cwd: status.cwd || cwd,
+              })}
+            </p>
+            {repos.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {repos.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => chooseRepo(item)}
+                    className="max-w-full truncate rounded-lg border border-line bg-white/[0.04] px-2.5 py-1 font-mono text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+                    title={item}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

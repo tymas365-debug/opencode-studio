@@ -441,6 +441,8 @@ export const local = {
     }),
   githubStatus: (cwd: string) => call<GithubStatus>(`/local/github/status?cwd=${encodeURIComponent(cwd)}`),
   gitChanges: (cwd: string) => call<GitChanges>(`/local/git/changes?cwd=${encodeURIComponent(cwd)}`),
+  gitRepos: (cwd: string) =>
+    call<{ ok: boolean; repos?: string[]; error?: string }>(`/local/git/repos?cwd=${encodeURIComponent(cwd)}`),
   checks: (cwd: string) =>
     call<{ ok: boolean; checks?: CheckScript[]; error?: string }>(`/local/checks?cwd=${encodeURIComponent(cwd)}`),  runCheck: (cwd: string, name: string) =>
     call<CheckResult>("/local/checks/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, name }) }),

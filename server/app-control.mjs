@@ -654,6 +654,41 @@ function runCli(file, args, cwd, timeout = 15000) {
   })
 }
 
+/** Looks for git repositories near a folder: the folder itself or children up to two levels deep. */
+function findGitRepos(root, limit = 12) {
+  const found = []
+  const skip = new Set([
+    "node_modules", ".git", "dist", "build", "release", "AppData", "Application Data",
+    "OneDrive", "$Recycle.Bin", "System Volume Information", "Windows", "Program Files",
+    "Program Files (x86)", "ProgramData", "Local Settings", "My Documents", "NetHood",
+    "PrintHood", "Recent", "SendTo", "Templates", "Start Menu", "Cookies",
+  ])
+  const walk = (dir, level) => {
+    if (found.length >= limit || level > 2) return
+    try {
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        found.push(dir)
+        return
+      }
+    } catch {
+      return
+    }
+    if (level === 2) return
+    let entries = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".") || skip.has(entry.name)) continue
+      walk(path.join(dir, entry.name), level + 1)
+    }
+  }
+  walk(root, 0)
+  return found
+}
+
 async function gitChanges(cwd) {
   const failed = (await runCli("git", ["rev-parse", "--is-inside-work-tree"], cwd, 8000)).stdout.trim()
   if (failed !== "true") return { ok: false, error: "not-a-repository" }
@@ -1157,6 +1192,12 @@ export function localApi() {
         const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
         if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
         return json(res, 200, await gitChanges(cwd))
+      }
+
+      if (url === "/local/git/repos" && req.method === "GET") {
+        const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, { ok: true, repos: findGitRepos(cwd) })
       }
 
       if (url === "/local/git/commit" && req.method === "POST") {
