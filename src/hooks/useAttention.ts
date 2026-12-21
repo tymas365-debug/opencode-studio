@@ -46,7 +46,7 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
         urgency: "critical",
       })
       playChime("ask")
-      announce(t("Нужно разрешение. {title}. {action}", { title, action: request.action }))
+      announce(t("Нужно твоё разрешение. Сессия {title} просит разрешить действие: {action}.", { title, action: request.action }))
     }
   }, [studio.permissions, studio.activeID, studio.sessions])
 
@@ -119,7 +119,7 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
       })
       if (failed) {
         playChime("ask")
-        announce(t("Сессия {title} завершилась ошибкой", { title: titleOf(id) }))
+        announce(t("Сессия {title} завершилась с ошибкой. Посмотри подробности в приложении.", { title: titleOf(id) }))
       } else {
         playChime("done")
       }

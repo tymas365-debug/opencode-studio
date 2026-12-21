@@ -807,6 +807,12 @@ export const EN: Record<string, string> = {
   "из OpenCode": "from OpenCode",
   "Начинаю: {what}": "Starting: {what}",
   "Начинаю работу": "Starting work",
+  "Приступаю к работе. Сейчас займусь: {what}.": "Starting work. I am going to handle: {what}.",
+  "Приступаю к работе, сейчас разберусь с задачей.": "Starting work, I will look into the task now.",
+  "Нужно твоё разрешение. Сессия {title} просит разрешить действие: {action}.":
+    "Your permission is needed. Session {title} asks to allow the action: {action}.",
+  "Сессия {title} завершилась с ошибкой. Посмотри подробности в приложении.":
+    "Session {title} failed. Check the details in the app.",
   "агент, поток, инструменты": "agent, stream, tools",
   "сводка по сессиям": "session summary",
   "провайдеры, цены, контекст": "providers, prices, context",

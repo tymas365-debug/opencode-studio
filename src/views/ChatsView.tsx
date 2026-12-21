@@ -243,7 +243,11 @@ export function ChatsView({
     const key = `${studio.activeID}:${activeActivity?.started ?? ""}`
     if (announced.current === key) return
     announced.current = key
-    voice.announce(what ? t("Начинаю: {what}", { what }) : t("Начинаю работу"))
+    voice.announce(
+      what
+        ? t("Приступаю к работе. Сейчас займусь: {what}.", { what })
+        : t("Приступаю к работе, сейчас разберусь с задачей."),
+    )
   }, [voiceAuto, studio.activeID, studio.status, activeActivity, voice])
   const goal = studio.activeID ? studio.goals[studio.activeID] : undefined
   const goalSpent = goal
