@@ -106,6 +106,36 @@ test.describe("autonomy UI", () => {
     await expect(page.getByTestId("autonomy-note").or(page.getByTestId("history-results"))).toBeVisible()
   })
 
+  test("the standalone quick task page prefills the clipboard, attaches a screenshot and submits", async ({ page }) => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    await page.addInitScript((image) => {
+      ;(window as unknown as { __submitted?: string | null; __closed?: boolean }).__submitted = null
+      ;(window as unknown as { studio?: unknown }).studio = {
+        readClipboard: async () => "Текст из буфера",
+        captureScreen: async () => image,
+        submitQuickTask: (text: string) => {
+          ;(window as unknown as { __submitted: string }).__submitted = text
+        },
+        closeQuickWindow: () => {
+          ;(window as unknown as { __closed: boolean }).__closed = true
+        },
+        onQuickPrefill: () => () => undefined,
+      }
+    }, png)
+    await page.goto("/quick")
+    const area = page.locator("#quick-text")
+    await expect(area).toHaveValue("Текст из буфера")
+    await page.getByRole("button", { name: "Скриншот экрана" }).click()
+    await expect(area).toHaveValue(/Скриншот:/)
+    await expect(page.locator("#note")).toContainText("приложен")
+    await area.fill("Новая задача из отдельного окна")
+    await area.press("Control+Enter")
+    expect(await page.evaluate(() => (window as unknown as { __submitted: string }).__submitted)).toBe("Новая задача из отдельного окна")
+    await area.fill("Отмена")
+    await page.keyboard.press("Escape")
+    expect(await page.evaluate(() => (window as unknown as { __closed: boolean }).__closed)).toBe(true)
+  })
+
   test("quick task opens on Ctrl+Alt+Q, takes text and sends it to the chat", async ({ page }) => {
     await mockOpencode(page)
     let prompted = ""

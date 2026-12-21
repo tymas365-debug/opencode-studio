@@ -32,5 +32,17 @@ contextBridge.exposeInMainWorld("studio", {
     ipcRenderer.on("studio:quick-task", handler)
     return () => ipcRenderer.removeListener("studio:quick-task", handler)
   },
+  submitQuickTask: (text) => ipcRenderer.send("studio:quick:submit", text),
+  closeQuickWindow: () => ipcRenderer.send("studio:quick:close"),
+  onQuickPrefill: (callback) => {
+    const handler = (_event, text) => callback(text)
+    ipcRenderer.on("studio:quick:prefill", handler)
+    return () => ipcRenderer.removeListener("studio:quick:prefill", handler)
+  },
+  onQuickTaskSubmit: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on("studio:quick-task-submit", handler)
+    return () => ipcRenderer.removeListener("studio:quick-task-submit", handler)
+  },
   openNote: () => ipcRenderer.send("studio:note:open"),
 })

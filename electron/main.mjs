@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, session, shell } from "electron"
+import { app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, screen, session, shell } from "electron"
 import net from "node:net"
 import fs from "node:fs"
 import path from "node:path"
@@ -16,6 +16,7 @@ let studio = null
 let tray = null
 let attention = 0
 let noteWindow = null
+let quickWindow = null
 
 // A finished turn should be able to chime even before the user has clicked anything.
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required")
@@ -62,6 +63,7 @@ function setupTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Открыть OpenCode Studio", click: () => showWindow() },
+      { label: "Быстрая задача (Ctrl+Alt+Q)", click: () => openQuickWindow() },
       { type: "separator" },
       { label: "Выход", click: () => app.quit() },
     ]),
@@ -164,13 +166,25 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
     try {
-      globalShortcut.register("CommandOrControl+Alt+Q", () => {
-        showWindow()
-        if (window && !window.isDestroyed()) window.webContents.send("studio:quick-task")
-      })
+      // Quick task is its own small always-on-top window, so the key works from
+      // any program and never needs the main Studio window to be focused.
+      globalShortcut.register("CommandOrControl+Alt+Q", () => openQuickWindow())
     } catch {
       /* the key is taken by another app: the header button still works */
     }
+
+    ipcMain.on("studio:quick:submit", (event, text) => {
+      const value = String(text || "").trim()
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      if (value && window && !window.isDestroyed()) {
+        window.webContents.send("studio:quick-task-submit", { text: value })
+      }
+      if (sender && quickWindow && !sender.isDestroyed() && sender === quickWindow) quickWindow.close()
+    })
+    ipcMain.on("studio:quick:close", (event) => {
+      const sender = BrowserWindow.fromWebContents(event.sender)
+      if (sender && quickWindow && !sender.isDestroyed() && sender === quickWindow) quickWindow.close()
+    })
 
     // A session can be pulled out into its own window, with the same app and its own URL.
     ipcMain.on("studio:session-window", (_event, sessionID) => {
@@ -296,6 +310,55 @@ function saveBounds(win) {
   } catch {
     /* a lost geometry is not worth a failed quit */
   }
+}
+
+/** A small always-on-top window for "write it down and send" from any app. */
+function openQuickWindow() {
+  if (!studio) return
+  if (quickWindow && !quickWindow.isDestroyed()) {
+    quickWindow.show()
+    quickWindow.focus()
+    try {
+      quickWindow.webContents.send("studio:quick:prefill", clipboard.readText().slice(0, 20_000))
+    } catch {
+      /* the page is still loading */
+    }
+    return
+  }
+  let area = { x: 0, y: 0, width: 1920, height: 1080 }
+  try {
+    const point = screen.getCursorScreenPoint()
+    area = screen.getDisplayNearestPoint(point).workArea
+  } catch {
+    /* fall back to a sensible default */
+  }
+  const width = 560
+  const height = 330
+  quickWindow = new BrowserWindow({
+    width,
+    height,
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + Math.min(160, area.height * 0.16)),
+    minWidth: 420,
+    minHeight: 240,
+    title: "Быстрая задача — OpenCode Studio",
+    backgroundColor: "#0d0b13",
+    autoHideMenuBar: true,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(app.getAppPath(), "electron", "preload.cjs"),
+    },
+  })
+  quickWindow.setAlwaysOnTop(true, "floating")
+  quickWindow.once("ready-to-show", () => quickWindow?.show())
+  quickWindow.on("closed", () => {
+    quickWindow = null
+  })
+  void quickWindow.loadURL(`${studio.url}/quick`)
 }
 
 function noteBoundsFile() {

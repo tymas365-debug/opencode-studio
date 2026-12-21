@@ -30,6 +30,10 @@ interface StudioBridge {
   openSessionWindow?: (sessionID: string) => void
   readClipboard?: () => Promise<string>
   onQuickTask?: (callback: () => void) => () => void
+  submitQuickTask?: (text: string) => void
+  closeQuickWindow?: () => void
+  onQuickPrefill?: (callback: (text: string) => void) => () => void
+  onQuickTaskSubmit?: (callback: (payload: { text?: string }) => void) => () => void
   captureScreen?: () => Promise<string | null>
 }
 

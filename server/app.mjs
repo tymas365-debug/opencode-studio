@@ -91,6 +91,104 @@ const NOTE_HTML = `<!doctype html>
 </body>
 </html>`
 
+// The quick-task window opened by Ctrl+Alt+Q. A tiny standalone page: it takes
+// clipboard text from the shell, uploads a screenshot if asked, sends the task
+// back to the main window over IPC and closes itself.
+const QUICK_HTML = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Быстрая задача — OpenCode Studio</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #0d0b13; color: #f5f3f9; }
+  body { display: flex; flex-direction: column; font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px; color: #b9b3c7; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  header .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff3d6e; box-shadow: 0 0 10px rgba(255,61,110,.7); }
+  header .hint { margin-left: auto; color: #7f7a8d; text-transform: none; letter-spacing: 0; font-size: 11px; }
+  textarea { flex: 1; margin: 0 12px; padding: 10px 12px; resize: none; border-radius: 12px; border: 1px solid rgba(255,255,255,.12); outline: none; background: rgba(255,255,255,.04); color: inherit; font: inherit; font-size: 13px; line-height: 1.5; }
+  textarea:focus { border-color: rgba(255,61,110,.55); }
+  textarea::placeholder { color: #807a8d; }
+  footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
+  button { height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid rgba(255,255,255,.14); background: transparent; color: #b9b3c7; font: inherit; font-size: 12px; cursor: pointer; }
+  button:hover { color: #fff; border-color: rgba(255,255,255,.3); }
+  button.primary { background: #ff3d6e; border-color: #ff3d6e; color: #fff; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .grow { flex: 1; }
+  .note { color: #34d399; font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header><span class="dot"></span><span>Быстрая задача</span><span class="hint">Ctrl+Enter — отправить · Esc — закрыть</span></header>
+<textarea id="quick-text" spellcheck="false" placeholder="Что сделать? Текст из буфера уже подставлен."></textarea>
+<footer>
+  <button type="button" id="snap">Скриншот экрана</button>
+  <span id="note" class="note"></span>
+  <span class="grow"></span>
+  <button type="button" id="cancel">Отмена</button>
+  <button type="button" id="send" class="primary">Отправить</button>
+</footer>
+<script>
+  var meta = document.querySelector('meta[name="studio-token"]');
+  var token = meta ? meta.getAttribute("content") : "";
+  var area = document.getElementById("quick-text");
+  var note = document.getElementById("note");
+  function say(text) { note.textContent = text || ""; }
+  function prefill(text) {
+    if (typeof text === "string" && text) area.value = text;
+    area.focus();
+    try { area.setSelectionRange(area.value.length, area.value.length); } catch (e) {}
+  }
+  if (window.studio && typeof window.studio.readClipboard === "function") {
+    Promise.resolve(window.studio.readClipboard()).then(prefill).catch(function () { area.focus(); });
+    if (typeof window.studio.onQuickPrefill === "function") {
+      window.studio.onQuickPrefill(function (text) { prefill(text); });
+    }
+  } else {
+    area.focus();
+  }
+  document.getElementById("snap").addEventListener("click", async function () {
+    try {
+      var dataUrl = window.studio && window.studio.captureScreen ? await window.studio.captureScreen() : null;
+      if (!dataUrl) { say("Скриншот доступен только в установленном приложении"); return; }
+      var response = await fetch("/local/media", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-studio-token": token },
+        body: JSON.stringify({ dataUrl: dataUrl, name: "screenshot.png" }),
+      });
+      var payload = await response.json();
+      if (payload && payload.ok && payload.file) {
+        area.value = (area.value ? area.value + "\\n" : "") + "Скриншот: " + payload.file;
+        say("Скриншот приложен");
+        area.focus();
+      } else {
+        say("Не удалось сохранить скриншот");
+      }
+    } catch (error) {
+      say("Не удалось сделать скриншот");
+    }
+  });
+  function send() {
+    var text = area.value.trim();
+    if (!text) { area.focus(); return; }
+    if (window.studio && typeof window.studio.submitQuickTask === "function") window.studio.submitQuickTask(text);
+    else say("Отправка доступна в установленном приложении");
+  }
+  function close() {
+    if (window.studio && typeof window.studio.closeQuickWindow === "function") window.studio.closeQuickWindow();
+    else window.close();
+  }
+  document.getElementById("send").addEventListener("click", send);
+  document.getElementById("cancel").addEventListener("click", close);
+  area.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") { event.preventDefault(); close(); }
+    else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+  });
+</script>
+</body>
+</html>`
+
 export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {}) {
   if (!root) throw new Error("createStudioServer needs a dist root")
   if (!fs.existsSync(path.join(root, "index.html"))) {
@@ -236,6 +334,17 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
         "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'",
       })
       res.end(NOTE_HTML)
+      return
+    }
+    if (!remote && pathname === "/quick") {
+      res.writeHead(200, {
+        "content-type": MIME[".html"],
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "content-security-policy":
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      })
+      res.end(injectToken(QUICK_HTML, token))
       return
     }
     voice(req, res, () => {

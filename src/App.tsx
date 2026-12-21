@@ -172,6 +172,8 @@ export default function App() {
     }
   })
   const autoPicked = useRef(false)
+  const studioRef = useRef(studio)
+  studioRef.current = studio
 
   useAttention(studio, voice.speak)
 
@@ -249,6 +251,14 @@ export default function App() {
       setQuickOpen(true)
     }
     const off = window.studio?.onQuickTask?.(() => void openQuick())
+    // Electron sends the text from the separate Quick Task window here. The
+    // main window may stay minimised: the task is sent, the answer notifies.
+    const offSubmit = window.studio?.onQuickTaskSubmit?.((payload) => {
+      const text = String(payload?.text ?? "").trim()
+      if (!text) return
+      setView("chats")
+      void studioRef.current.send(text)
+    })
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {
         event.preventDefault()
@@ -258,6 +268,7 @@ export default function App() {
     window.addEventListener("keydown", onKey)
     return () => {
       off?.()
+      offSubmit?.()
       window.removeEventListener("keydown", onKey)
     }
   }, [])
