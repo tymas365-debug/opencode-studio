@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { Studio } from "../hooks/useStudio"
-import { compact, money, relativeTime } from "../lib/format"
+import { compact, money, relativeTime, shortenPath } from "../lib/format"
 import { local, type UsageDay } from "../lib/local"
 import { t } from "../lib/i18n"
 
@@ -18,6 +18,14 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
 
   const models = new Map(studio.models.map((model) => [`${model.providerID}:${model.id}`, model.name || model.modelID]))
   const [days, setDays] = useState<UsageDay[]>([])
+  const [period, setPeriod] = useState<7 | 30 | 90>(30)
+  const [budget, setBudget] = useState(() => {
+    try {
+      return Number(window.localStorage.getItem("ocstudio.dailyBudget")) || 0
+    } catch {
+      return 0
+    }
+  })
   const sessionsRef = useRef(studio.sessions)
   sessionsRef.current = studio.sessions
   const lastSent = useRef(0)
@@ -55,7 +63,7 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
       .catch(() => undefined)
   }, [signature, studio.synced])
 
-  const chart = days.slice(-14)
+  const chart = days.slice(-Math.min(period, 30))
   // A flat-rate plan reports cost 0 for every session: tokens are the honest
   // measure there, so the chart switches instead of drawing an empty grid.
   const useCost = days.some((day) => day.cost > 0)
@@ -64,10 +72,37 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
   const peak = Math.max(1, ...chart.map(measure))
   const today = days[days.length - 1]
   const last7 = days.slice(-7).reduce((sum, day) => sum + measure(day), 0)
-  const last30 = days.reduce((sum, day) => sum + measure(day), 0)
-  // A flat-rate plan reports cost 0 everywhere; a column of zeros is noise,
-  // so the table drops the price column instead of pretending the number exists.
+  const periodTotal = days.slice(-period).reduce((sum, day) => sum + measure(day), 0)
   const hasPrice = studio.sessions.some((session) => (session.cost ?? 0) > 0) || (studio.totals.cost ?? 0) > 0
+  const since = Date.now() - period * 86_400_000
+  const inPeriod = studio.sessions.filter((session) => session.time.updated >= since)
+  const groupRows = (keyOf: (session: (typeof studio.sessions)[number]) => string, labelOf: (key: string) => string) => {
+    const map = new Map<string, { key: string; label: string; cost: number; tokens: number; sessions: number }>()
+    for (const session of inPeriod) {
+      const key = keyOf(session)
+      const row = map.get(key) ?? { key, label: labelOf(key), cost: 0, tokens: 0, sessions: 0 }
+      row.cost += session.cost ?? 0
+      row.tokens += (session.tokens?.input ?? 0) + (session.tokens?.output ?? 0) + (session.tokens?.cache?.read ?? 0)
+      row.sessions += 1
+      map.set(key, row)
+    }
+    return [...map.values()]
+      .sort((a, b) => (useCost ? b.cost - a.cost : b.tokens - a.tokens))
+      .slice(0, 8)
+  }
+  const byModel = groupRows(
+    (session) => (session.model ? `${session.model.providerID}:${session.model.id}` : "-"),
+    (key) => models.get(key) ?? key,
+  )
+  const byProject = groupRows(
+    (session) => session.location?.directory || "—",
+    (key) => (key === "—" ? t("без папки") : shortenPath(key, 42)),
+  )
+  const groupPeak = (rows: { cost: number; tokens: number }[]) =>
+    Math.max(1, ...rows.map((row) => (useCost ? row.cost : row.tokens)))
+  const todayValue = today ? (useCost ? today.cost : today.input + today.cache + today.output) : 0
+  const budgetValue = useCost ? budget : 0
+  const budgetRatio = budgetValue > 0 ? todayValue / budgetValue : 0
   const cols = hasPrice ? "grid-cols-[1fr_160px_80px_80px_90px_80px]" : "grid-cols-[1fr_160px_80px_80px_90px]"
   const cacheRead = days.reduce((sum, day) => sum + day.cache, 0)
   const promptTokens = days.reduce((sum, day) => sum + day.cache + day.input, 0)
@@ -86,13 +121,28 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
               {t("7 дней")} <span className="text-text">{amount(last7)}</span>
             </span>
             <span>
-              {t("30 дней")} <span className="text-text">{amount(last30)}</span>
+              {t("{n} дней", { n: period })} <span className="text-text">{amount(periodTotal)}</span>
             </span>
             <span>
               {t("макс")} <span className="text-text">{amount(peak)}</span>
             </span>
             <span>
               {t("кэш")} <span className={cacheRate >= 50 ? "text-ok" : "text-muted"}>{cacheRate}%</span>
+            </span>
+            <span className="flex items-center gap-1">
+              {([7, 30, 90] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setPeriod(value)}
+                  aria-pressed={period === value}
+                  className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                    period === value ? "border-accent/45 bg-accent/10 text-accent" : "border-line text-faint hover:text-text"
+                  }`}
+                >
+                  {value} {t("дн")}
+                </button>
+              ))}
             </span>
           </div>
         </div>
@@ -120,6 +170,74 @@ export function UsageView({ studio, query, onOpen }: { studio: Studio; query: st
             )
           })}
           {chart.length === 0 && <p className="w-full text-center font-mono text-[11px] text-faint">{t("История появится после первых ходов.")}</p>}
+        </div>
+      </section>
+
+      <section className="glass mt-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="eyebrow">{t("разбивка за {n} дней", { n: period })}</div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            {hasPrice && (
+              <>
+                <label htmlFor="usage-budget">{t("Бюджет в день, $")}</label>
+                <input
+                  id="usage-budget"
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={budget || ""}
+                  onChange={(event) => {
+                    const next = Math.max(0, Number(event.target.value) || 0)
+                    setBudget(next)
+                    try {
+                      window.localStorage.setItem("ocstudio.dailyBudget", String(next))
+                    } catch {
+                      /* private mode */
+                    }
+                  }}
+                  placeholder="0"
+                  className="h-7 w-20 rounded-md border border-line-field bg-black/20 px-2 font-mono text-[11px] text-text outline-none focus:border-accent/60"
+                />
+                {budgetValue > 0 && (
+                  <span className={budgetRatio >= 1 ? "text-bad" : budgetRatio >= 0.8 ? "text-warn" : "text-ok"}>
+                    {t("сегодня")} {money(todayValue)} / {money(budgetValue)}
+                    {budgetRatio >= 1 ? ` · ${t("бюджет превышен")}` : budgetRatio >= 0.8 ? ` · ${t("близко к бюджету")}` : ""}
+                  </span>
+                )}
+              </>
+            )}
+            {!hasPrice && <span className="font-mono text-[10.5px] text-faint">{t("на безлимитном тарифе считаем токены")}</span>}
+          </div>
+        </div>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          {[
+            { title: t("по моделям"), rows: byModel },
+            { title: t("по проектам"), rows: byProject },
+          ].map((group) => {
+            const top = groupPeak(group.rows)
+            return (
+              <div key={group.title} className="rounded-xl border border-line bg-white/[0.02] p-3">
+                <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">{group.title}</div>
+                <div className="mt-2 space-y-1.5">
+                  {group.rows.map((row) => {
+                    const value = useCost ? row.cost : row.tokens
+                    return (
+                      <div key={row.key} title={row.label}>
+                        <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                          <span className="min-w-0 flex-1 truncate text-text/80">{row.label}</span>
+                          <span className="shrink-0 font-mono text-[10.5px] text-faint">{amount(value)}</span>
+                        </div>
+                        <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/[0.05]">
+                          <div className="h-full rounded-full bg-accent/60" style={{ width: `${Math.max(2, Math.round((value / top) * 100))}%` }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                  {group.rows.length === 0 && <p className="py-2 font-mono text-[10.5px] text-faint">{t("пока пусто")}</p>}
+                </div>
+              </div>
+            )
+          })}
         </div>
       </section>
 

@@ -653,3 +653,15 @@ html[data-theme="newyear"] .aurora {
   outline: none;
 }
 
+
+/* Broadcast mode: blur sensitive chat/session text while sharing the screen. */
+[data-broadcast="1"] [role="log"],
+[data-broadcast="1"] #session-list,
+[data-broadcast="1"] .privacy-blur {
+  filter: blur(7px);
+  user-select: none;
+}
+[data-broadcast="1"] [role="log"] *,
+[data-broadcast="1"] #session-list * {
+  pointer-events: none;
+}

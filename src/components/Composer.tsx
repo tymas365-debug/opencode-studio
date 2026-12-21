@@ -55,7 +55,10 @@ export function Composer({
   const [commandIndex, setCommandIndex] = useState(0)
   const [dictation, setDictation] = useState<"idle" | "starting" | "recording" | "transcribing">("idle")
   const [seconds, setSeconds] = useState(0)
+  const [level, setLevel] = useState(0)
+  const [dictated, setDictated] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
+  const meter = useRef<{ ctx: AudioContext; raf: number } | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const insertRef = useRef<(text: string) => void>(() => {})
   const loadedDraft = useRef<string | null>(null)
@@ -78,6 +81,12 @@ export function Composer({
       window.clearInterval(ticker.current)
       ticker.current = null
     }
+    if (meter.current) {
+      cancelAnimationFrame(meter.current.raf)
+      void meter.current.ctx.close().catch(() => undefined)
+      meter.current = null
+    }
+    setLevel(0)
   }
 
   // The Skills tab attaches a skill here without leaving the chat flow.
@@ -99,12 +108,21 @@ export function Composer({
 
   // A draft belongs to its session: a reload or a crash must not eat typed text.
   useEffect(() => {
-    if (!draftKey) return
+    if (!draftKey) {
+      loadedDraft.current = null
+      return
+    }
     let saved = ""
     try {
       saved = window.localStorage.getItem(`ocstudio.draft:${draftKey}`) ?? ""
     } catch {
       saved = ""
+    }
+    // The first session may be chosen after the person already started typing:
+    // keep those words instead of replacing them with an empty draft.
+    if (loadedDraft.current === null && (area.current?.value ?? "").trim()) {
+      loadedDraft.current = draftKey
+      return
     }
     setValue(saved)
     loadedDraft.current = draftKey
@@ -182,8 +200,10 @@ export function Composer({
     try {
       const wav = await blobToWav(blob)
       const result = await local.voiceTranscribe(wav)
-      if (result.text) insert(result.text)
-      else setVoiceError(t("Не расслышал — попробуй ещё раз"))
+      if (result.text) {
+        insert(result.text)
+        setDictated(true)
+      } else setVoiceError(t("Не расслышал — попробуй ещё раз"))
     } catch (cause) {
       const message = cause instanceof Error ? cause.message.replace(/^local \/local\/voice\/\w+: /, "") : ""
       setVoiceError(message || t("Распознавание не удалось"))
@@ -225,6 +245,25 @@ export function Composer({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       })
       stream.current = media
+      // Live microphone level: shows that the take is really being recorded.
+      try {
+        const ctx = new AudioContext()
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 256
+        ctx.createMediaStreamSource(media).connect(analyser)
+        const data = new Uint8Array(analyser.frequencyBinCount)
+        const tick = () => {
+          if (!meter.current) return
+          analyser.getByteTimeDomainData(data)
+          let sum = 0
+          for (const value of data) sum += Math.abs(value - 128) / 128
+          setLevel(Math.min(1, (sum / data.length) * 3))
+          meter.current.raf = requestAnimationFrame(tick)
+        }
+        meter.current = { ctx, raf: requestAnimationFrame(tick) }
+      } catch {
+        /* level meter is a nicety */
+      }
       const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find(
         (candidate) => MediaRecorder.isTypeSupported?.(candidate) ?? false,
       )
@@ -312,6 +351,7 @@ export function Composer({
     [],
   )
 
+  const secretMatch = value.match(/\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/)
   const slash = value.startsWith("/") && !value.slice(1).includes(" ") ? value.slice(1).toLowerCase() : null
   const commandList = useMemo(() => {
     if (slash === null) return []
@@ -330,6 +370,7 @@ export function Composer({
       if (sent === false) return
       setValue("")
       setAttachments([])
+      setDictated(false)
       if (draftKey) {
         try {
           window.localStorage.removeItem(`ocstudio.draft:${draftKey}`)
@@ -434,6 +475,27 @@ export function Composer({
           className="max-h-[168px] w-full resize-none bg-transparent px-4 pt-3 text-[13.5px] leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
 
+        {secretMatch && (
+          <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[10.5px] text-warn">
+            <TriangleAlert size={10} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{t("Похоже, в тексте API-ключ — он уйдёт в чат и модели.")}</span>
+            <button
+              type="button"
+              onClick={() => setValue((current) => current.split(secretMatch[0]).join("[секрет]"))}
+              className="shrink-0 rounded border border-warn/40 px-1.5 py-0.5 text-[10px] text-warn hover:bg-warn/10"
+            >
+              {t("Скрыть ключ")}
+            </button>
+          </div>
+        )}
+
+        {dictated && dictation === "idle" && (
+          <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[10.5px] text-accent/80">
+            <Mic size={10} />
+            {t("надиктовано голосом — проверь текст перед отправкой")}
+          </div>
+        )}
+
         {voiceError ? (
           <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[11px] text-bad">
             <TriangleAlert size={11} className="shrink-0" />
@@ -450,7 +512,11 @@ export function Composer({
         ) : dictation === "recording" ? (
           <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[11px] text-muted">
             <span className="pulse-dot size-1.5 rounded-full bg-bad" />
-            {t(" Слушаю… Esc — отменить, кнопка — распознать ")}</div>
+            {t(" Слушаю… Esc — отменить, кнопка — распознать ")}
+            <span className="ml-1 inline-block h-1 w-16 overflow-hidden rounded-full bg-white/10">
+              <span className="block h-full bg-bad transition-[width] duration-75" style={{ width: `${Math.round(level * 100)}%` }} />
+            </span>
+          </div>
         ) : dictation === "transcribing" ? (
           <div className="flex items-center gap-1.5 px-3.5 pb-1 text-[11px] text-muted">
             <Loader2 size={11} className="animate-spin" /> {t(" Распознаю локальным Whisper… ")}</div>

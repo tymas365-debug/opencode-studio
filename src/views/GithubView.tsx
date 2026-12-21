@@ -41,6 +41,7 @@ import {
 import { relativeTime } from "../lib/format"
 import { t } from "../lib/i18n"
 import { ProjectBrowser } from "../components/ProjectBrowser"
+import { ConfirmDialog } from "../components/ConfirmDialog"
 
 
 type Tone = "ok" | "bad" | "warn" | "muted"
@@ -148,6 +149,12 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
   const [message, setMessage] = useState("")
   const [gitBusy, setGitBusy] = useState(false)
   const [gitNote, setGitNote] = useState<string | null>(null)
+  const [draftBusy, setDraftBusy] = useState<string | null>(null)
+  const [shipBusy, setShipBusy] = useState(false)
+  const [shipNote, setShipNote] = useState<string | null>(null)
+  const [shipWatching, setShipWatching] = useState<number | null>(null)
+  const [confirmMerge, setConfirmMerge] = useState<number | null>(null)
+  const sentFailures = useRef("")
   const [checks, setChecks] = useState<CheckScript[]>([])
   const [repos, setRepos] = useState<string[]>([])
   const [overview, setOverview] = useState<GithubOverview | null>(null)
@@ -413,6 +420,112 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
     }
   }
 
+  // While a PR is being watched, refresh its checks now and then.
+  useEffect(() => {
+    if (!shipWatching) return
+    const timer = window.setInterval(() => void load(), 15_000)
+    return () => window.clearInterval(timer)
+  }, [shipWatching, load])
+
+  // Failing checks are sent to the agent once per distinct failure set.
+  useEffect(() => {
+    if (!shipWatching) return
+    const pr = pulls.find((item) => item.number === shipWatching)
+    if (!pr) return
+    const checks = pr.statusCheckRollup ?? []
+    const bad = checks.filter((check) => toneOf(check) === "bad")
+    const pending = checks.filter((check) => toneOf(check) === "warn")
+    if (bad.length > 0) {
+      const signature = `${pr.number}:${bad.map((check) => `${checkLabel(check)}:${conclusion(check)}`).join(",")}`
+      if (sentFailures.current !== signature) {
+        sentFailures.current = signature
+        const lines = checks.map((check) => `- ${checkLabel(check)}: ${conclusion(check) || "unknown"}`).join("\n")
+        onSendToAgent(
+          [`Проверки PR #${pr.number} <${pr.title}> упали:`, lines, "", "Посмотри, что сломалось, и исправь."].join("\n"),
+        )
+        setShipNote(
+          t("Проверки PR #{n} упали — отправил агенту. Исправь и нажми «Проверить» ещё раз.", { n: pr.number }),
+        )
+      }
+    } else if (pending.length === 0 && checks.length > 0) {
+      setShipNote(t("Проверки PR #{n} зелёные — можно мержить.", { n: pr.number }))
+    }
+  }, [pulls, shipWatching, onSendToAgent])
+
+  const shipIt = async () => {
+    if (!cwd) return
+    setShipBusy(true)
+    setShipNote(null)
+    try {
+      const parts: string[] = []
+      const changesNow = await local.gitChanges(cwd).catch(() => null)
+      if (changesNow?.ok && !changesNow.clean) {
+        let commitMessage = message.trim()
+        if (!commitMessage) {
+          const draft = await local.gitDraft(cwd, "commit")
+          commitMessage = draft.message || "Обновление проекта"
+        }
+        const commit = await local.gitCommit(cwd, commitMessage)
+        if (!commit.ok) {
+          setShipNote(commit.output || t("коммит не прошёл"))
+          return
+        }
+        setMessage("")
+        parts.push(t("изменения сохранены в коммит"))
+      }
+      const push = await local.gitPush(cwd)
+      if (!push.ok) {
+        setShipNote(push.output || t("push не прошёл"))
+        return
+      }
+      parts.push(t("ветка отправлена"))
+      const branch = changesNow?.branch || status?.branch || ""
+      const list = await local.githubPulls(cwd)
+      let pr = (list.pulls ?? []).find((item) => item.headRefName === branch && item.state === "OPEN")
+      if (!pr) {
+        const draft = await local.gitDraft(cwd, "pr")
+        const created = await local.githubCreate({
+          cwd,
+          title: draft.title || branch || "Изменения",
+          body: draft.body || "",
+          base: status?.repo?.defaultBranchRef?.name,
+        })
+        if (!created.ok) {
+          setShipNote(created.error || t("PR не создан"))
+          return
+        }
+        parts.push(t("PR создан"))
+        const again = await local.githubPulls(cwd)
+        pr = (again.pulls ?? []).find((item) => item.headRefName === branch && item.state === "OPEN")
+      } else {
+        parts.push(t("PR уже есть"))
+      }
+      if (pr) {
+        setSelected(pr.number)
+        setShipWatching(pr.number)
+        parts.push(t("слежу за проверками"))
+      }
+      setShipNote(parts.join(" · "))
+      await load()
+    } catch (cause) {
+      setShipNote(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setShipBusy(false)
+    }
+  }
+
+  const mergePull = async (number: number) => {
+    setConfirmMerge(null)
+    try {
+      const result = await local.githubMerge(cwd, number, "merge")
+      setShipNote(result.ok ? t("PR #{n} смержен", { n: number }) : result.error || t("Не удалось смержить PR"))
+      if (result.ok) setShipWatching(null)
+      await load()
+    } catch (cause) {
+      setShipNote(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
   const repo = status?.repo
   const authMissing = status && status.installed && !status.authenticated
   const ghMissing = status && !status.installed
@@ -474,6 +587,18 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {status?.authenticated && repo && (
+              <button
+                type="button"
+                onClick={() => void shipIt()}
+                disabled={shipBusy}
+                title={t("Сохранить изменения, отправить ветку, создать PR и следить за проверками")}
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[11.5px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {shipBusy ? <Loader2 size={11} className="animate-spin" /> : <GitPullRequest size={11} />}
+                {t("Довести до PR")}
+              </button>
+            )}
             {repo?.url && (
               <button
                 type="button"
@@ -622,6 +747,25 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
               />
               <button
                 type="button"
+                disabled={draftBusy !== null}
+                onClick={async () => {
+                  setDraftBusy("commit")
+                  try {
+                    const draft = await local.gitDraft(cwd, "commit")
+                    if (draft.ok && draft.message) setMessage(draft.message)
+                  } catch {
+                    /* the field stays as it was */
+                  } finally {
+                    setDraftBusy(null)
+                  }
+                }}
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-[11px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+              >
+                {draftBusy === "commit" ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                {t("Черновик")}
+              </button>
+              <button
+                type="button"
                 disabled={gitBusy || !message.trim() || Boolean(changes.clean)}
                 onClick={async () => {
                   setGitBusy(true)
@@ -666,6 +810,7 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
           </div>
         )}
 
+        {shipNote && <p className="mt-3 rounded-lg border border-accent/25 bg-accent/[0.06] px-3 py-2 font-mono text-[10.5px] text-accent">{shipNote}</p>}
         {error && <p className="mt-3 font-mono text-[11px] text-bad">{error}</p>}
       </section>
 
@@ -976,6 +1121,16 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
                     {failing.length ? t("упавшие проверки агенту") : t("проверки агенту")}
                   </button>
                 )}
+                {failing.length === 0 && (current.statusCheckRollup ?? []).every((check) => toneOf(check) !== "warn") && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmMerge(current.number)}
+                    className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ok/40 bg-ok/10 px-3 text-[11.5px] font-medium text-ok transition-colors hover:bg-ok/15"
+                  >
+                    <GitPullRequest size={11} />
+                    {t("Смержить PR")}
+                  </button>
+                )}
               </>
             )}
           </section>
@@ -1009,7 +1164,31 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
 
       {status?.authenticated && repo && (
         <section className="glass mt-3 rounded-2xl p-4">
-          <div className="eyebrow">{t("новый PR")}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="eyebrow">{t("новый PR")}</div>
+            <button
+              type="button"
+              disabled={draftBusy !== null}
+              onClick={async () => {
+                setDraftBusy("pr")
+                try {
+                  const draft = await local.gitDraft(cwd, "pr")
+                  if (draft.ok) {
+                    if (draft.title) setTitle(draft.title)
+                    if (draft.body) setBody(draft.body)
+                  }
+                } catch {
+                  /* the fields stay as they were */
+                } finally {
+                  setDraftBusy(null)
+                }
+              }}
+              className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2 text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+            >
+              {draftBusy === "pr" ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
+              {t("Черновик")}
+            </button>
+          </div>
           <div className="mt-2 grid gap-2">
             <input
               value={title}
@@ -1051,6 +1230,16 @@ export function GithubView({ studio, onSendToAgent }: { studio: Studio; onSendTo
           </div>
         </section>
       )}
+
+      <ConfirmDialog
+        open={confirmMerge !== null}
+        onClose={() => setConfirmMerge(null)}
+        onConfirm={() => confirmMerge !== null && void mergePull(confirmMerge)}
+        title={t("Смержить PR #{n}?", { n: confirmMerge ?? "" })}
+        hint={t("Изменения ветки вольются в основную ветку на GitHub. Это действие меняет репозиторий.")}
+        confirmLabel={t("Смержить")}
+        icon={<GitPullRequest size={14} />}
+      />
     </div>
   )
 }

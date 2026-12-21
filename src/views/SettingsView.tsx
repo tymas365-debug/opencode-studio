@@ -34,7 +34,10 @@ import { FeedbackPanel } from "../components/FeedbackPanel"
 import { Markdown } from "../components/Markdown"
 import { useVoice } from "../lib/voice"
 import {
+  BROADCAST_KEY,
+  NOTIFY_ATTENTION_KEY,
   NOTIFY_KEY,
+  NOTIFY_PREVIEW_KEY,
   SOUND_KEY,
   VOICE_ALERTS_KEY,
   notify,
@@ -68,6 +71,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
   const [jobMinutes, setJobMinutes] = useState("60")
   const [jobBusy, setJobBusy] = useState(false)
   const [jobNote, setJobNote] = useState<string | null>(null)
+  const [jobMode, setJobMode] = useState<"same" | "new" | "worktree">("same")
 
   const loadJobs = async () => {
     try {
@@ -86,6 +90,29 @@ export function SettingsView({ studio }: { studio: Studio }) {
   const [notifyOn, setNotifyOn] = useState(() => readFlag(NOTIFY_KEY, true))
   const [soundOn, setSoundOn] = useState(() => readFlag(SOUND_KEY, true))
   const [voiceAlerts, setVoiceAlerts] = useState(() => readFlag(VOICE_ALERTS_KEY, false))
+  const [notifyAttention, setNotifyAttention] = useState(() => readFlag(NOTIFY_ATTENTION_KEY, false))
+  const [remote, setRemote] = useState<{ enabled: boolean; urls?: string[]; error?: string } | null>(null)
+
+  useEffect(() => {
+    void local
+      .remoteStatus()
+      .then(setRemote)
+      .catch(() => setRemote(null))
+  }, [])
+
+  const toggleRemote = async () => {
+    setBusy("remote")
+    try {
+      const result = await local.remoteToggle(!remote?.enabled)
+      setRemote(result)
+    } catch {
+      setRemote((current) => ({ ...(current ?? { enabled: false }), error: "remote-failed" }))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const [notifyPreview, setNotifyPreview] = useState(() => readFlag(NOTIFY_PREVIEW_KEY, true))
+  const [broadcastOn, setBroadcastOn] = useState(() => readFlag(BROADCAST_KEY, false))
   const [autoHide, setAutoHide] = useState(() => {
     try {
       return window.localStorage.getItem("ocstudio.autohide") === "1"
@@ -527,6 +554,57 @@ export function SettingsView({ studio }: { studio: Studio }) {
       <section className="glass mt-3 rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
+            <div className="eyebrow">{t("Доступ с телефона")}</div>
+            <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
+              {t("Открывает Студию в браузере телефона по локальной сети или Tailscale: можно смотреть сессии, отвечать на вопросы и разрешения, отправлять сообщения. По умолчанию выключено.")}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(remote?.enabled)}
+            aria-label={t("Доступ с телефона")}
+            disabled={busy !== null}
+            onClick={() => void toggleRemote()}
+            className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+              remote?.enabled ? "border-accent/50 bg-accent/70" : "border-line bg-white/[0.08]"
+            } disabled:opacity-50`}
+          >
+            <span
+              className={`absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 ${
+                remote?.enabled ? "translate-x-[22px]" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
+        {remote?.enabled && (remote.urls?.length ?? 0) > 0 && (
+          <div className="mt-3 space-y-1.5 border-t border-line pt-3">
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{t("Ссылка для телефона (открой в браузере)")}</div>
+            {remote.urls!.map((link) => (
+              <div key={link} className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-md border border-line bg-black/25 px-2 py-1 font-mono text-[10.5px] text-text/85" title={link}>
+                  {link}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText(link)}
+                  className="h-7 shrink-0 rounded-md border border-line px-2 text-[10.5px] text-muted transition-colors hover:text-text"
+                >
+                  {t("копировать")}
+                </button>
+              </div>
+            ))}
+            <p className="text-[11px] leading-relaxed text-faint">
+              {t("Ссылка содержит секретный токен — не отправляй её посторонним. Для доступа извне используй Tailscale или VPN, не открывай порт в интернет.")}
+            </p>
+          </div>
+        )}
+        {remote?.error && <p className="mt-2 font-mono text-[10.5px] text-bad">{remote.error}</p>}
+      </section>
+
+      <section className="glass mt-3 rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <div className="eyebrow">{t("уведомления")}</div>
             <p className="mt-2 max-w-[74ch] text-[12px] leading-relaxed text-muted">
               {t(" Когда сессия просит разрешение или заканчивает работу, студия показывает системное уведомление и ставит счётчик в трее и заголовке окна. Внутренняя очередь «требуют ответа» остаётся главной: уведомление лишь ведёт к ней. ")}</p>
@@ -573,6 +651,34 @@ export function SettingsView({ studio }: { studio: Studio }) {
               writeFlag(VOICE_ALERTS_KEY, next)
               setVoiceAlerts(next)
               if (next) void voice.speak(t("Голосовые оповещения включены"))
+            }}
+          />
+          <ToggleRow
+            checked={notifyAttention}
+            label={t("Только когда нужно внимание")}
+            hint={t("Не уведомлять о каждом завершённом ходе — только о вопросах, разрешениях и ошибках.")}
+            onChange={(next) => {
+              writeFlag(NOTIFY_ATTENTION_KEY, next)
+              setNotifyAttention(next)
+            }}
+          />
+          <ToggleRow
+            checked={notifyPreview}
+            label={t("Показывать текст в уведомлениях")}
+            hint={t("Если выключить, в системных уведомлениях не будет текста ответа — удобно при демонстрации экрана.")}
+            onChange={(next) => {
+              writeFlag(NOTIFY_PREVIEW_KEY, next)
+              setNotifyPreview(next)
+            }}
+          />
+          <ToggleRow
+            checked={broadcastOn}
+            label={t("Режим трансляции экрана")}
+            hint={t("Скрывает текст чатов и названия сессий размытием. Быстро включить: Ctrl+Shift+B.")}
+            onChange={(next) => {
+              writeFlag(BROADCAST_KEY, next)
+              setBroadcastOn(next)
+              window.dispatchEvent(new CustomEvent("studio:broadcast", { detail: { on: next } }))
             }}
           />
         </div>
@@ -702,7 +808,8 @@ export function SettingsView({ studio }: { studio: Studio }) {
                   {job.title}
                 </span>
                 <span className="shrink-0 font-mono text-[10.5px] text-faint">
-                  {t("каждые {n} мин", { n: job.everyMinutes })}
+                  {job.onceAt ? t("один раз") : t("каждые {n} мин", { n: job.everyMinutes })}
+                  {job.mode === "new" ? ` · ${t("новая сессия")}` : job.mode === "worktree" ? ` · ${t("копия")}` : ""}
                   {job.lastResult
                     ? ` · ${job.lastResult.ok ? t("ок") : t("ошибка")} ${relativeTime(job.lastResult.at)}`
                     : ""}
@@ -758,6 +865,16 @@ export function SettingsView({ studio }: { studio: Studio }) {
             aria-label={t("Интервал в минутах")}
             className="h-8 w-16 shrink-0 rounded-lg border border-line-field bg-black/20 px-2 font-mono text-[11.5px] text-text outline-none focus:border-accent/60"
           />
+          <select
+            value={jobMode}
+            onChange={(event) => setJobMode(event.target.value as typeof jobMode)}
+            aria-label={t("Где запускать")}
+            className="h-8 shrink-0 rounded-lg border border-line-field bg-black/20 px-2 text-[11px] text-muted outline-none focus:border-accent/60"
+          >
+            <option value="same">{t("та же сессия")}</option>
+            <option value="new">{t("новая сессия")}</option>
+            <option value="worktree">{t("новая копия")}</option>
+          </select>
           <button
             type="button"
             disabled={jobBusy || !jobPrompt.trim()}
@@ -768,6 +885,7 @@ export function SettingsView({ studio }: { studio: Studio }) {
                 const result = await local.saveSchedule({
                   prompt: jobPrompt.trim(),
                   everyMinutes: Number(jobMinutes) || 60,
+                  mode: jobMode,
                   directory: studio.directory || null,
                 })
                 setJobNote(result.ok ? t("добавлено") : result.error || t("не удалось сохранить"))

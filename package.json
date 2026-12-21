@@ -1,7 +1,7 @@
 {
   "name": "opencode-studio",
   "private": true,
-  "version": "1.5.13",
+  "version": "1.6.0",
   "type": "module",
   "description": "Desktop GUI client for the OpenCode coding agent: spoken answers, agent questions as cards, session search",
   "keywords": [

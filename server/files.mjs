@@ -87,6 +87,27 @@ export async function readFile(root, relative) {
   }
 }
 
+/** Raw bytes for previewing PDFs, images and other binary files inside the app. */
+export async function readFileRaw(root, relative, limit = 30 * 1024 * 1024) {
+  const target = resolveInside(root, relative)
+  if (!target) return { ok: false, error: "outside-workspace" }
+  try {
+    const stat = await fs.stat(target)
+    if (stat.isDirectory()) return { ok: false, error: "is-a-directory" }
+    const length = Math.min(stat.size, limit)
+    const handle = await fs.open(target, "r")
+    try {
+      const buffer = Buffer.alloc(length)
+      await handle.read(buffer, 0, length, 0)
+      return { ok: true, buffer, size: stat.size, truncated: stat.size > length }
+    } finally {
+      await handle.close()
+    }
+  } catch (error) {
+    return { ok: false, error: String(error?.code || error?.message || error) }
+  }
+}
+
 /** Name and content search with hard limits: depth, file size, results. */
 export async function findInProject(root, query) {
   const needle = String(query || "").trim()

@@ -81,6 +81,26 @@ test.describe("git in the project folder", () => {
     }
   })
 
+  test("one changed file can be reverted and a new file removed", async ({ request, page }) => {
+    const token = await readToken(page)
+    const headers = { "x-studio-token": token, "content-type": "application/json" }
+    const { dir } = repo("restore")
+    try {
+      fs.writeFileSync(path.join(dir, "a.txt"), "changed\n")
+      fs.writeFileSync(path.join(dir, "new.txt"), "new\n")
+      const restore = await (await request.post("/local/git/restore", { headers, data: { cwd: dir, path: "a.txt" } })).json()
+      expect(restore).toMatchObject({ ok: true, action: "restored" })
+      expect(fs.readFileSync(path.join(dir, "a.txt"), "utf8").trim()).toBe("one")
+      const remove = await (await request.post("/local/git/restore", { headers, data: { cwd: dir, path: "new.txt" } })).json()
+      expect(remove).toMatchObject({ ok: true, action: "removed" })
+      expect(fs.existsSync(path.join(dir, "new.txt"))).toBe(false)
+      const bad = await (await request.post("/local/git/restore", { headers, data: { cwd: dir, path: "../outside.txt" } })).json()
+      expect(bad.ok).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("git repositories near a plain folder are discovered", async ({ request, page }) => {
     const token = await readToken(page)
     const headers = { "x-studio-token": token }

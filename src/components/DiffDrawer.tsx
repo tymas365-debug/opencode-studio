@@ -5,6 +5,7 @@ import { Check, FileDiff as FileDiffIcon, MessageSquarePlus, RefreshCw, Send, Tr
 import type { FileDiff } from "../lib/types"
 import { t } from "../lib/i18n"
 import { useDialog } from "../lib/useDialog"
+import { local } from "../lib/local"
 
 
 interface DiffDrawerProps {
@@ -16,6 +17,8 @@ interface DiffDrawerProps {
   onRefresh: () => void
   /** Sends the collected review notes back into the composer. */
   onComment?: (text: string) => void
+  /** Project folder used to revert a file. */
+  cwd?: string
 }
 
 interface Note {
@@ -35,7 +38,10 @@ const STATUS: Record<FileDiff["status"], { label: string; tone: string }> = {
 
 const viewedKey = (sessionID: string | null | undefined) => `ocstudio.diffviewed:${sessionID ?? "none"}`
 
-export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh, onComment }: DiffDrawerProps) {
+export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh, onComment, cwd }: DiffDrawerProps) {
+  const [rejecting, setRejecting] = useState<string | null>(null)
+  const [rejectBusy, setRejectBusy] = useState<string | null>(null)
+  const [rejectNote, setRejectNote] = useState<string | null>(null)
   const additions = diffs.reduce((sum, item) => sum + item.additions, 0)
   const deletions = diffs.reduce((sum, item) => sum + item.deletions, 0)
   const panel = useDialog<HTMLElement>(open, onClose)
@@ -214,7 +220,61 @@ export function DiffDrawer({ open, sessionID, diffs, loading, onClose, onRefresh
                         </span>
                         <span className="shrink-0 font-mono text-[11px] text-ok">+{diff.additions}</span>
                         <span className="shrink-0 font-mono text-[11px] text-bad">−{diff.deletions}</span>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            setRejecting(diff.file)
+                            setRejectNote(null)
+                          }}
+                          aria-label={t("Отклонить изменения в файле")}
+                          title={t("Отклонить изменения в файле")}
+                          className="shrink-0 rounded-md border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted transition-colors hover:border-bad/40 hover:text-bad"
+                        >
+                          {t("Отклонить")}
+                        </button>
                       </summary>
+
+                      {rejecting === diff.file && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-bad/25 bg-bad/[0.06] px-3 py-2 text-[11px] text-bad">
+                          <span className="min-w-0 flex-1">
+                            {t("Вернуть файл как было до правок агента? Это действие нельзя отменить.")}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!cwd || rejectBusy === diff.file}
+                            onClick={async () => {
+                              if (!cwd) return
+                              setRejectBusy(diff.file)
+                              try {
+                                const result = await local.gitRestore(cwd, diff.file)
+                                if (!result.ok) setRejectNote(result.error || t("Не удалось откатить файл"))
+                                else {
+                                  setRejecting(null)
+                                  setRejectNote(null)
+                                  onRefresh()
+                                }
+                              } catch (cause) {
+                                setRejectNote(cause instanceof Error ? cause.message : t("Не удалось откатить файл"))
+                              } finally {
+                                setRejectBusy(null)
+                              }
+                            }}
+                            className="h-6 shrink-0 rounded-md bg-bad px-2 text-[10.5px] font-medium text-black disabled:opacity-50"
+                          >
+                            {t("Да, откатить")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRejecting(null)}
+                            className="h-6 shrink-0 rounded-md border border-line px-2 text-[10.5px] text-muted hover:text-text"
+                          >
+                            {t("Нет")}
+                          </button>
+                        </div>
+                      )}
+                      {rejectNote && <p className="border-t border-line px-3 py-1.5 font-mono text-[10.5px] text-bad">{rejectNote}</p>}
 
                       <pre className="max-h-[420px] overflow-auto border-t border-line bg-black/40 px-3 py-2.5 font-mono text-[11px] leading-relaxed">
                         {diff.patch.split("\n").map((line, index) => {

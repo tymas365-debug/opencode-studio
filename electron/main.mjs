@@ -140,6 +140,33 @@ if (!app.requestSingleInstanceLock()) {
 
     ipcMain.on("studio:badge", (_event, count) => setAttention(count))
 
+    // A session can be pulled out into its own window, with the same app and its own URL.
+    ipcMain.on("studio:session-window", (_event, sessionID) => {
+      if (!studio || !sessionID) return
+      const extra = new BrowserWindow({
+        width: 1180,
+        height: 820,
+        backgroundColor: "#07070c",
+        title: "OpenCode Studio",
+        autoHideMenuBar: true,
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          spellcheck: true,
+          backgroundThrottling: false,
+          preload: path.join(app.getAppPath(), "electron", "preload.cjs"),
+        },
+      })
+      extra.once("ready-to-show", () => extra.show())
+      extra.webContents.setWindowOpenHandler(({ url: target }) => {
+        void shell.openExternal(target)
+        return { action: "deny" }
+      })
+      void extra.loadURL(`${studio.url}/?session=${encodeURIComponent(String(sessionID))}`)
+    })
+
     // The notepad can leave the app window: a small always-on-top window that
     // reads the same storage because it is served from the same origin.
     ipcMain.on("studio:note:open", () => openNoteWindow())

@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from "react"
-import { Check, Copy, Cpu, Quote, Sparkles, Square, TriangleAlert, UserRound, Volume2 } from "lucide-react"
+import { Check, Copy, Cpu, GitFork, Quote, Sparkles, Square, TriangleAlert, UserRound, Volume2 } from "lucide-react"
 import { clock, money, speechText } from "../lib/format"
 import { mediaFromContent, mediaFromFile, mediaFromFiles, type MediaItem, type MediaSource } from "../lib/media"
 import { useVoice } from "../lib/voice"
@@ -232,6 +232,7 @@ function AssistantFrame({
   cost,
   streaming,
   error,
+  onFork,
 }: {
   parts: Part[]
   model?: string
@@ -241,6 +242,7 @@ function AssistantFrame({
   cost?: number
   streaming?: boolean
   error?: string
+  onFork?: () => void
 }) {
   const plain = parts
     .filter((part): part is Extract<Part, { kind: "text" }> => part.kind === "text")
@@ -276,6 +278,17 @@ function AssistantFrame({
             {plain && <QuoteButton text={plain} />}
             {plain && <SpeakButton text={plain} />}
             {plain && <CopyButton text={plain} />}
+            {onFork && (
+              <button
+                type="button"
+                onClick={onFork}
+                aria-label={t("Ответвить от этого ответа")}
+                title={t("Ответвить от этого ответа")}
+                className="grid size-6 place-items-center rounded-md text-faint transition-colors hover:bg-white/[0.06] hover:text-text"
+              >
+                <GitFork size={11} />
+              </button>
+            )}
           </span>
         </div>
 
@@ -298,7 +311,7 @@ function AssistantFrame({
   )
 }
 
-function MessageItemInner({ message, models }: { message: MessageInfo; models?: ModelInfo[] }) {
+function MessageItemInner({ message, models, onFork }: { message: MessageInfo; models?: ModelInfo[]; onFork?: () => void }) {
   useLang()
   const modelName = modelLabel(models ?? [], message.model) || message.model?.id
   if (message.type === "user") {
@@ -358,6 +371,7 @@ function MessageItemInner({ message, models }: { message: MessageInfo; models?: 
         time={message.time?.created}
         cost={message.cost}
         error={message.error?.message}
+        onFork={onFork}
       />
     )
   }
@@ -411,7 +425,7 @@ function MessageItemInner({ message, models }: { message: MessageInfo; models?: 
   )
 }
 
-function MessageGroupInner({ messages }: { messages: MessageInfo[] }) {
+function MessageGroupInner({ messages, onFork }: { messages: MessageInfo[]; onFork?: () => void }) {
   useLang()
   const first = messages[0]
   const last = messages[messages.length - 1]
@@ -427,6 +441,7 @@ function MessageGroupInner({ messages }: { messages: MessageInfo[] }) {
       time={first.time?.created}
       cost={cost}
       error={error}
+      onFork={onFork}
     />
   )
 }

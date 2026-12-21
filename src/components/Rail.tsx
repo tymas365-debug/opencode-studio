@@ -7,6 +7,7 @@ import {
   FolderTree,
   Gauge,
   GitPullRequest,
+  Inbox,
   LayoutDashboard,
   MessageSquare,
   MonitorPlay,
@@ -20,6 +21,7 @@ import { t, useLang } from "../lib/i18n"
 
 export type ViewID =
   | "chats"
+  | "inbox"
   | "overview"
   | "models"
   | "machine"
@@ -33,6 +35,7 @@ export type ViewID =
 
 const NAV: { id: ViewID; label: string; hint: string; icon: typeof MessageSquare; group: number }[] = [
   { id: "chats", label: "Чаты", hint: "агент, поток, инструменты", icon: MessageSquare, group: 0 },
+  { id: "inbox", label: "Ждут ответа", hint: "разрешения, вопросы, итоги", icon: Inbox, group: 0 },
   { id: "overview", label: "Обзор", hint: "сводка по сессиям", icon: LayoutDashboard, group: 0 },
   { id: "models", label: "Модели", hint: "провайдеры, цены, контекст", icon: Cpu, group: 1 },
   { id: "machine", label: "Машина", hint: "видеопамять и скорость", icon: Gauge, group: 1 },
@@ -122,6 +125,14 @@ export function Rail({ view, connection, pending, working, onChange }: RailProps
               <span
                 aria-hidden="true"
                 className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 font-mono text-[10.5px] font-semibold leading-none text-on-accent"
+              >
+                {pending}
+              </span>
+            )}
+            {item.id === "inbox" && pending > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-warn px-1 font-mono text-[10.5px] font-semibold leading-none text-black"
               >
                 {pending}
               </span>

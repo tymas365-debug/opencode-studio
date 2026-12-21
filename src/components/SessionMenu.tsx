@@ -1,8 +1,18 @@
 import { useState } from "react"
-import { Download, GitFork, MoreHorizontal, Pencil, Scissors, Trash2, Archive } from "lucide-react"
+import { Bell, BellOff, Download, ExternalLink, EyeOff, GitFork, MoreHorizontal, Pencil, Pin, PinOff, Scissors, Trash2, Archive } from "lucide-react"
 import type { SessionInfo } from "../lib/types"
 import { Dialog, Dropdown, MenuItem } from "./Menu"
 import { t } from "../lib/i18n"
+import {
+  getSessionPref,
+  hideSession,
+  isSessionHidden,
+  toggleMuteSession,
+  togglePinSession,
+  unhideSession,
+  updateSessionPref,
+  type BoardPhase,
+} from "../lib/sessionPrefs"
 
 
 interface SessionMenuProps {
@@ -21,6 +31,15 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
   const [draft, setDraft] = useState("")
 
   if (!session) return null
+  const pref = getSessionPref(session.id)
+  const hidden = isSessionHidden(pref)
+  const phases: { id: BoardPhase | "auto"; label: string }[] = [
+    { id: "auto", label: t("Авто") },
+    { id: "backlog", label: t("Бэклог") },
+    { id: "doing", label: t("В работе") },
+    { id: "review", label: t("Проверка") },
+    { id: "done", label: t("Готово") },
+  ]
 
   return (
     <>
@@ -55,6 +74,14 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
               }}
             />
             <MenuItem
+              icon={<ExternalLink size={13} />}
+              label={t("Открыть в новом окне")}
+              onClick={() => {
+                window.studio?.openSessionWindow?.(session.id)
+                close()
+              }}
+            />
+            <MenuItem
               icon={<Scissors size={13} />}
               label={t("Сжать контекст")}
               
@@ -71,6 +98,81 @@ export function SessionMenu({ session, onRename, onFork, onCompact, onExport, on
                 close()
               }}
             />
+            <MenuItem
+              icon={pref.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+              label={pref.pinned ? t("Открепить") : t("Закрепить")}
+              onClick={() => {
+                togglePinSession(session.id)
+                close()
+              }}
+            />
+            <MenuItem
+              icon={pref.muted ? <Bell size={13} /> : <BellOff size={13} />}
+              label={pref.muted ? t("Включить уведомления") : t("Без уведомлений")}
+              onClick={() => {
+                toggleMuteSession(session.id)
+                close()
+              }}
+            />
+            {hidden ? (
+              <MenuItem
+                icon={<EyeOff size={13} />}
+                label={t("Показать сессию")}
+                onClick={() => {
+                  unhideSession(session.id)
+                  close()
+                }}
+              />
+            ) : (
+              <>
+                <MenuItem
+                  icon={<EyeOff size={13} />}
+                  label={t("Скрыть на 4 часа")}
+                  onClick={() => {
+                    hideSession(session.id, "4h")
+                    close()
+                  }}
+                />
+                <MenuItem
+                  icon={<EyeOff size={13} />}
+                  label={t("Скрыть до ответа")}
+                  onClick={() => {
+                    hideSession(session.id, "reply")
+                    close()
+                  }}
+                />
+                <MenuItem
+                  icon={<EyeOff size={13} />}
+                  label={t("Скрыть навсегда")}
+                  onClick={() => {
+                    hideSession(session.id, "forever")
+                    close()
+                  }}
+                />
+              </>
+            )}
+            <div className="px-2.5 py-1.5">
+              <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-faint">{t("Фаза на доске")}</div>
+              <div className="flex flex-wrap gap-1">
+                {phases.map((phase) => (
+                  <button
+                    key={phase.id}
+                    type="button"
+                    onClick={() => {
+                      updateSessionPref(session.id, { phase: phase.id === "auto" ? undefined : phase.id })
+                      close()
+                    }}
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] transition-colors ${
+                      (pref.phase ?? "auto") === phase.id
+                        ? "border-accent/40 bg-accent/10 text-accent"
+                        : "border-line text-faint hover:text-text"
+                    }`}
+                  >
+                    {phase.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <MenuItem
               icon={<Archive size={13} />}
               label={t("В архив")}

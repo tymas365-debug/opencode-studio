@@ -5,6 +5,12 @@
 export const NOTIFY_KEY = "ocstudio.notify"
 export const SOUND_KEY = "ocstudio.sound"
 export const VOICE_ALERTS_KEY = "ocstudio.voiceAlerts"
+/** Only ask for attention on questions/permissions/errors, not on every finished turn. */
+export const NOTIFY_ATTENTION_KEY = "ocstudio.notifyAttention"
+/** Show message text in desktop notifications; off hides details while screen-sharing. */
+export const NOTIFY_PREVIEW_KEY = "ocstudio.notifyPreview"
+/** Broadcast mode blurs chats and session titles while the screen is shared. */
+export const BROADCAST_KEY = "ocstudio.broadcast"
 
 export interface NotifyPayload {
   title: string
@@ -21,6 +27,7 @@ interface StudioBridge {
   onActivate: (callback: (payload: { sessionID?: string }) => void) => () => void
   /** A page inside the browser pane asked for a new window: it becomes a tab. */
   onBrowserOpen?: (callback: (payload: { url?: string }) => void) => () => void
+  openSessionWindow?: (sessionID: string) => void
 }
 
 declare global {
@@ -62,6 +69,9 @@ function shortTag(tag: string): string {
 
 export function notify(payload: NotifyPayload): void {
   if (!readFlag(NOTIFY_KEY, true)) return
+  if (!readFlag(NOTIFY_PREVIEW_KEY, true)) {
+    payload = { ...payload, body: payload.urgency === "critical" ? "Нужно внимание" : "" }
+  }
   const tag = shortTag(payload.tag || `${payload.title}:${payload.body || ""}`)
   const last = recent.get(tag) ?? 0
   const now = Date.now()

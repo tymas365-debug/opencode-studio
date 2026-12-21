@@ -89,6 +89,8 @@ export function CommandPalette({
   const [index, setIndex] = useState(0)
   const [hits, setHits] = useState<SearchHit[]>([])
   const [indexing, setIndexing] = useState(false)
+  const [role, setRole] = useState<"all" | "user" | "assistant">("all")
+  const [scope, setScope] = useState<"all" | "project">("all")
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { sessions, commands, skills, models, activeID, selectSession, createSession, switchModel } = studio
@@ -121,6 +123,8 @@ export function CommandPalette({
     if (!open) return
     setQuery("")
     setIndex(0)
+    setRole("all")
+    setScope("all")
   }, [open])
 
   // Message history is searched on the server: the index may still be building on
@@ -138,7 +142,10 @@ export function CommandPalette({
     let timer = 0
     const run = () => {
       void local
-        .search(needle, 20)
+        .search(needle, 20, {
+          role: role === "all" ? undefined : role,
+          project: scope === "project" ? studio.activeSession?.location?.directory : undefined,
+        })
         .then((result) => {
           if (!alive) return
           setHits(result.data)
@@ -159,7 +166,7 @@ export function CommandPalette({
       alive = false
       window.clearTimeout(timer)
     }
-  }, [open, query])
+  }, [open, query, role, scope, studio.activeSession?.location?.directory])
 
   const items = useMemo<Item[]>(() => {
     const go = (next: ViewID) => () => {
@@ -286,7 +293,7 @@ export function CommandPalette({
       id: `hit:${hit.messageID}`,
       section: t("сообщения"),
       label: hit.snippet,
-      hint: hit.title?.trim() || relativeTime(hit.time),
+      hint: `${hit.role === "user" ? t("вы") : t("агент")} · ${hit.title?.trim() || relativeTime(hit.time)}`,
       icon: MessageSquare,
       run: () => {
         selectSession(hit.sessionID)
@@ -436,6 +443,31 @@ export function CommandPalette({
             aria-label={t("Поиск по студии")}
             className="h-7 min-w-0 flex-1 bg-transparent text-[13.5px] text-text outline-none placeholder:text-faint"
           />
+          {query.trim().length >= 2 && (
+            <>
+              <select
+                value={role}
+                onChange={(event) => setRole(event.target.value as typeof role)}
+                aria-label={t("Кто написал")}
+                className="h-7 shrink-0 rounded-md border border-line bg-black/30 px-1.5 font-mono text-[10px] text-muted outline-none"
+              >
+                <option value="all">{t("все")}</option>
+                <option value="user">{t("вы")}</option>
+                <option value="assistant">{t("агент")}</option>
+              </select>
+              {studio.activeSession?.location?.directory && (
+                <select
+                  value={scope}
+                  onChange={(event) => setScope(event.target.value as typeof scope)}
+                  aria-label={t("Где искать")}
+                  className="h-7 shrink-0 rounded-md border border-line bg-black/30 px-1.5 font-mono text-[10px] text-muted outline-none"
+                >
+                  <option value="all">{t("везде")}</option>
+                  <option value="project">{t("этот проект")}</option>
+                </select>
+              )}
+            </>
+          )}
           <kbd className="shrink-0 rounded-md border border-line bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-faint">
             esc
           </kbd>

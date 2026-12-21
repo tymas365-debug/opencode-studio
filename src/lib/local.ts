@@ -165,11 +165,14 @@ export interface ScheduleJob {
   prompt: string
   everyMinutes: number
   directory?: string | null
+  mode?: "same" | "new" | "worktree"
+  onceAt?: number | null
   sessionID?: string | null
   enabled: boolean
   lastRunAt?: number
   nextAt?: number | null
   lastResult?: { at: number; ok: boolean; error?: string; sessionID?: string } | null
+  runs?: { at: number; ok: boolean; error?: string; sessionID?: string | null }[]
 }
 
 export interface CheckScript {  name: string
@@ -299,6 +302,7 @@ export interface ConsoleChunk {
 export interface SearchHit {
   sessionID: string
   title: string
+  directory?: string
   messageID: string
   role: "user" | "assistant"
   time: number
@@ -373,10 +377,13 @@ export const local = {
   consoleResize: (id: string, cols: number, rows: number) =>
     call<{ ok: boolean }>("/local/console/resize", jsonPost({ id, cols, rows })),
   consoleStop: (id: string) => call<{ ok: boolean }>("/local/console/stop", jsonPost({ id })),
-  search: (query: string, limit = 20) =>
-    call<{ data: SearchHit[]; building: boolean; indexed: number }>(
-      `/local/search?q=${encodeURIComponent(query)}&limit=${limit}`,
-    ),
+  search: (query: string, limit = 20, options?: { role?: "user" | "assistant"; project?: string; sinceDays?: number }) => {
+    const params = new URLSearchParams({ q: query, limit: String(limit) })
+    if (options?.role) params.set("role", options.role)
+    if (options?.project) params.set("project", options.project)
+    if (options?.sinceDays) params.set("sinceDays", String(options.sinceDays))
+    return call<{ data: SearchHit[]; building: boolean; indexed: number }>(`/local/search?${params.toString()}`)
+  },
   worktrees: () => call<WorktreeList>("/local/worktree"),
   /** Which optional endpoints this service still answers. */
   caps: (refresh = false) => call<CapsReport>(`/local/caps${refresh ? "?refresh=1" : ""}`),
@@ -397,6 +404,13 @@ export const local = {
     call<{ action: string; windows: LocalWindow[] }>(`/local/windows/${action}`, { method: "POST" }),
   ensureService: () =>
     call<{ started: boolean; reason: string; pid?: number }>("/local/service/ensure", { method: "POST" }),
+  remoteStatus: () =>
+    call<{ enabled: boolean; port?: number | null; token?: string; urls?: string[]; error?: string }>("/local/remote/status"),
+  remoteToggle: (enabled: boolean) =>
+    call<{ enabled: boolean; port?: number | null; token?: string; urls?: string[]; error?: string }>(
+      "/local/remote/toggle",
+      jsonPost({ enabled }),
+    ),
   voiceState: () => call<VoiceStatus>("/local/voice/state"),
   update: () => call<UpdateInfo>("/local/update"),
   /** "What changed", read from the release notes shipped next to the app. */
@@ -474,6 +488,10 @@ export const local = {
   githubStatus: (cwd: string) => call<GithubStatus>(`/local/github/status?cwd=${encodeURIComponent(cwd)}`),
   githubOverview: (cwd: string) => call<GithubOverview>(`/local/github/overview?cwd=${encodeURIComponent(cwd)}`),
   gitChanges: (cwd: string) => call<GitChanges>(`/local/git/changes?cwd=${encodeURIComponent(cwd)}`),
+  gitDraft: (cwd: string, kind: "commit" | "pr" = "commit") =>
+    call<{ ok: boolean; title?: string; message?: string; body?: string; error?: string }>(
+      `/local/git/draft?cwd=${encodeURIComponent(cwd)}&kind=${kind}`,
+    ),
   gitRepos: (cwd: string) =>
     call<{ ok: boolean; repos?: string[]; error?: string }>(`/local/git/repos?cwd=${encodeURIComponent(cwd)}`),
   checks: (cwd: string) =>
@@ -486,6 +504,13 @@ export const local = {
     ),
   file: (cwd: string, target: string) =>
     call<FileContent>(`/local/file?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(target)}`),
+  fileRaw: async (cwd: string, target: string): Promise<Blob> => {
+    const response = await fetch(`/local/file/raw?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(target)}`, {
+      headers: studioHeaders(),
+    })
+    if (!response.ok) throw new Error(`local /local/file/raw: HTTP ${response.status}`)
+    return response.blob()
+  },
   find: (cwd: string, query: string) =>
     call<{ ok: boolean; results?: FindHit[]; scanned?: number }>(
       `/local/find?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`,
@@ -499,13 +524,25 @@ export const local = {
     call<{ ok: boolean; error?: string; sessionID?: string }>("/local/schedule/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }),  gitCommit: (cwd: string, message: string) =>
     call<GitResult>("/local/git/commit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, message }) }),
   gitPush: (cwd: string) =>
-    call<GitResult>("/local/git/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) }),  githubPulls: (cwd: string) =>
+    call<GitResult>("/local/git/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) }),
+  gitRestore: (cwd: string, target: string) =>
+    call<{ ok: boolean; action?: string; error?: string }>("/local/git/restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd, path: target }),
+    }),  githubPulls: (cwd: string) =>
     call<{ ok: boolean; pulls: GithubPull[]; error?: string }>(`/local/github/pulls?cwd=${encodeURIComponent(cwd)}`),
   githubCreate: (input: { cwd: string; title: string; body: string; base?: string }) =>
     call<{ ok: boolean; url?: string | null; error?: string; output?: string }>("/local/github/create", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
+    }),
+  githubMerge: (cwd: string, number: number, method: "merge" | "squash" | "rebase" = "merge") =>
+    call<{ ok: boolean; output?: string; error?: string }>("/local/github/merge", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd, number, method }),
     }),
 }
 

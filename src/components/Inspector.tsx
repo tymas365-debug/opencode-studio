@@ -1,7 +1,7 @@
-import { Check, Copy } from "lucide-react"
-import { useState } from "react"
+import { Check, Copy, Download } from "lucide-react"
+import { useMemo, useState } from "react"
 import { clock, compact, duration, money, shortenPath } from "../lib/format"
-import type { ModelInfo, ModelRef, SessionInfo, SessionStatus } from "../lib/types"
+import type { MessageInfo, ModelInfo, ModelRef, SessionActivity, SessionInfo, SessionStatus } from "../lib/types"
 import { t } from "../lib/i18n"
 
 
@@ -11,6 +11,12 @@ interface InspectorProps {
   fallbackModel: ModelRef | null
   contextUsed: number
   status: SessionStatus
+  messages?: MessageInfo[]
+  onCompact?: () => void
+  sessions?: SessionInfo[]
+  activity?: Record<string, SessionActivity>
+  onOpenSession?: (id: string) => void
+  onStopSession?: (id: string) => void
 }
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -31,8 +37,48 @@ const STATUS_LABEL: Record<SessionStatus, { text: string; tone: string }> = {
   unknown: { text: "—", tone: "text-faint" },
 }
 
-export function Inspector({ session, models, fallbackModel, contextUsed, status }: InspectorProps) {
+export function Inspector({
+  session,
+  models,
+  fallbackModel,
+  contextUsed,
+  status,
+  messages = [],
+  onCompact,
+  sessions = [],
+  activity = {},
+  onOpenSession,
+  onStopSession,
+}: InspectorProps) {
   const [copied, setCopied] = useState(false)
+  const [contextOpen, setContextOpen] = useState(false)
+
+  const context = useMemo(() => {
+    const assistant = messages.filter((message) => message.type === "assistant")
+    const last = [...assistant].reverse().find((message) => message.tokens)
+    const tools = assistant.reduce(
+      (sum, message) => sum + (message.content ?? []).filter((part) => part.type === "tool").length,
+      0,
+    )
+    const files = assistant.reduce(
+      (sum, message) => sum + (message.content ?? []).filter((part) => part.type === "file").length,
+      0,
+    )
+    const growth = assistant
+      .filter((message) => message.tokens)
+      .slice(-16)
+      .map((message) => (message.tokens?.input ?? 0) + (message.tokens?.cache?.read ?? 0))
+    const lastUser = [...messages].reverse().find((message) => message.type === "user")
+    return {
+      messages: messages.length,
+      assistant: assistant.length,
+      tools,
+      files,
+      last,
+      growth,
+      lastUserAt: lastUser?.time?.created ?? null,
+    }
+  }, [messages])
 
   if (!session) {
     return (
@@ -51,6 +97,7 @@ export function Inspector({ session, models, fallbackModel, contextUsed, status 
   const tokens = session.tokens ?? {}
   const statusInfo = STATUS_LABEL[status]
   const total = (tokens.input ?? 0) + (tokens.output ?? 0)
+  const children = sessions.filter((item) => item.parentID === session.id)
 
   return (
     <aside className="hidden w-[300px] shrink-0 flex-col gap-3 xl:flex">
@@ -126,9 +173,142 @@ export function Inspector({ session, models, fallbackModel, contextUsed, status 
                 {compact(contextUsed)} / {compact(model.limit.context)}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => setContextOpen((value) => !value)}
+              aria-expanded={contextOpen}
+              className="mt-2 w-full rounded-lg border border-line px-2 py-1 text-left text-[10.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+            >
+              {contextOpen ? t("Скрыть разбор контекста") : t("Разбор контекста")}
+            </button>
+            {contextOpen && (
+              <div className="mt-2 rounded-lg border border-line bg-black/20 p-2.5">
+                <div className="flex items-center justify-between text-[10.5px] text-faint">
+                  <span>{t("Порог автокомпактизации")}</span>
+                  <span className="font-mono">{t("80%")}</span>
+                </div>
+                <div className="mt-2 space-y-1 font-mono text-[10.5px] text-muted">
+                  <Row label={t("сообщений")} value={`${context.messages} (${t("агент")}: ${context.assistant})`} mono />
+                  <Row label={t("вызовов инструментов")} value={String(context.tools)} mono />
+                  <Row label={t("файлов во вложениях")} value={String(context.files)} mono />
+                  {context.last?.tokens && (
+                    <>
+                      <Row label={t("последний вход")} value={compact(context.last.tokens.input)} mono />
+                      <Row label={t("из кэша")} value={compact(context.last.tokens.cache?.read)} mono />
+                      <Row label={t("ответ")} value={compact(context.last.tokens.output)} mono />
+                      <Row label={t("размышления")} value={compact(context.last.tokens.reasoning)} mono />
+                    </>
+                  )}
+                </div>
+                {context.growth.length > 1 && (
+                  <div className="mt-2">
+                    <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-faint">{t("рост контекста")}</div>
+                    <div className="mt-1 flex h-10 items-end gap-1">
+                      {context.growth.map((value, index) => {
+                        const top = Math.max(1, ...context.growth)
+                        return (
+                          <div
+                            key={index}
+                            className="flex-1 rounded-t-sm bg-accent/45"
+                            style={{ height: `${Math.max(3, Math.round((value / top) * 36))}px` }}
+                            title={compact(value)}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="mt-2 flex gap-1.5">
+                  {onCompact && (
+                    <button
+                      type="button"
+                      onClick={onCompact}
+                      className="h-7 flex-1 rounded-md border border-line px-2 text-[10.5px] text-muted transition-colors hover:text-text"
+                    >
+                      {t("Сжать сейчас")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob(
+                        [
+                          JSON.stringify(
+                            {
+                              sessionID: session.id,
+                              model: modelRef?.id ?? null,
+                              contextUsed,
+                              contextLimit: model.limit?.context ?? null,
+                              messages: context.messages,
+                              tools: context.tools,
+                              files: context.files,
+                              growth: context.growth,
+                              last: context.last?.tokens ?? null,
+                            },
+                            null,
+                            2,
+                          ),
+                        ],
+                        { type: "application/json" },
+                      )
+                      const url = URL.createObjectURL(blob)
+                      const link = document.createElement("a")
+                      link.href = url
+                      link.download = `context-${session.id.slice(0, 12)}.json`
+                      link.click()
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+                    }}
+                    className="flex h-7 items-center gap-1 rounded-md border border-line px-2 text-[10.5px] text-muted transition-colors hover:text-text"
+                  >
+                    <Download size={10} />
+                    JSON
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : null}
       </div>
+
+      {children.length > 0 && (
+        <div className="glass rounded-2xl p-4">
+          <div className="eyebrow">{t("субагенты")} · {children.length}</div>
+          <div className="mt-2 space-y-1.5">
+            {children.map((child) => {
+              const entry = activity[child.id]
+              const busy = entry?.status === "busy" || entry?.status === "retry"
+              return (
+                <div key={child.id} className="rounded-lg border border-line bg-white/[0.02] px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`size-1.5 shrink-0 rounded-full ${busy ? "bg-warn pulse-dot" : "bg-white/20"}`} />
+                    <button
+                      type="button"
+                      onClick={() => onOpenSession?.(child.id)}
+                      className="min-w-0 flex-1 truncate text-left text-[11.5px] text-text/85 hover:text-text"
+                      title={child.title?.trim() || child.id}
+                    >
+                      {child.title?.trim() || t("Субагент")}
+                    </button>
+                    {busy && onStopSession && (
+                      <button
+                        type="button"
+                        onClick={() => onStopSession(child.id)}
+                        className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted hover:text-bad"
+                      >
+                        {t("стоп")}
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-faint">
+                    <span className="truncate">{entry?.tool || (busy ? t("работает") : t("готово"))}</span>
+                    <span className="shrink-0">{compact((child.tokens?.input ?? 0) + (child.tokens?.output ?? 0))} tok</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
     </aside>
   )

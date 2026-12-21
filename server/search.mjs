@@ -50,6 +50,7 @@ async function loadSession(session) {
     rows.push({
       sessionID: session.id,
       title: session.title || "",
+      directory: session.location?.directory || "",
       messageID: message.id,
       role: message.type === "user" ? "user" : "assistant",
       time: message.time?.created ?? 0,
@@ -110,14 +111,20 @@ function snippet(text, needle) {
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`
 }
 
-export function searchMessages(query, limit = 20) {
+export function searchMessages(query, limit = 20, options = {}) {
   ensureIndex()
   const needle = String(query || "").trim().toLowerCase()
   if (needle.length < 2) return { data: [], building: Boolean(building), indexed: entries.length }
   if (!entries.length) return { data: [], building: Boolean(building), indexed: 0 }
+  const role = options.role === "user" || options.role === "assistant" ? options.role : null
+  const project = String(options.project || "").trim().toLowerCase()
+  const since = Number(options.sinceDays) > 0 ? Date.now() - Number(options.sinceDays) * 86_400_000 : 0
 
   const hits = []
   for (const entry of entries) {
+    if (role && entry.role !== role) continue
+    if (project && !entry.directory.toLowerCase().includes(project)) continue
+    if (since && entry.time < since) continue
     const haystack = entry.text.toLowerCase()
     const at = haystack.indexOf(needle)
     if (at < 0) continue
@@ -125,6 +132,7 @@ export function searchMessages(query, limit = 20) {
     hits.push({
       sessionID: entry.sessionID,
       title: entry.title,
+      directory: entry.directory,
       messageID: entry.messageID,
       role: entry.role,
       time: entry.time,

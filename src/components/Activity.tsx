@@ -387,7 +387,12 @@ export function ThoughtChip({ texts, streaming }: { texts: string[]; streaming: 
 /** Detail view for a single call: input, output, error, timing. */
 export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
-  const body = tool ? toolOutput(tool) : ""
+  const fullBody = tool ? toolOutput(tool) : ""
+  // Very large outputs stay readable and cannot freeze the window while rendering.
+  const body =
+    fullBody.length > 60_000
+      ? `${fullBody.slice(0, 60_000)}\n… ${t("вывод обрезан для показа, всего {n} символов", { n: fullBody.length })}`
+      : fullBody
   const media = tool ? mediaFromContent(tool.content) : []
   const duration = tool ? toolDuration(tool) : undefined
   const Icon = tool ? toolMeta(tool.name).icon : Wrench
@@ -447,7 +452,7 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
             <div>
               <div className="mb-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">{t("вход")}</div>
               <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-black/30 p-2.5 font-mono text-[11px] leading-relaxed text-muted">
-                {JSON.stringify(tool.input, null, 2)}
+                {JSON.stringify(tool.input, null, 2).slice(0, 20_000)}
               </pre>
             </div>
           )}

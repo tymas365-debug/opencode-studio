@@ -13,20 +13,25 @@ import { fileURLToPath } from "node:url"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SOURCE = path.join(here, "opencode-plugin", "opencode-studio-browser.js")
+const ORCHESTRATOR_SOURCE = path.join(here, "opencode-plugin", "opencode-studio-orchestrator.js")
 
 export function browserPluginTarget() {
   const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
   return path.join(config, "opencode", "plugins", "opencode-studio-browser.js")
 }
 
-export function installBrowserPlugin() {
+export function orchestratorPluginTarget() {
+  const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config")
+  return path.join(config, "opencode", "plugins", "opencode-studio-orchestrator.js")
+}
+
+function installOne(source, target) {
   let content
   try {
-    content = fs.readFileSync(SOURCE, "utf8")
+    content = fs.readFileSync(source, "utf8")
   } catch (error) {
     return { installed: false, path: null, error: `plugin source is missing: ${error.message}` }
   }
-  const target = browserPluginTarget()
   try {
     if (fs.readFileSync(target, "utf8") === content) return { installed: false, path: target, unchanged: true }
   } catch {
@@ -41,4 +46,12 @@ export function installBrowserPlugin() {
   } catch (error) {
     return { installed: false, path: target, error: error.message }
   }
+}
+
+export function installBrowserPlugin() {
+  const browser = installOne(SOURCE, browserPluginTarget())
+  const orchestrator = installOne(ORCHESTRATOR_SOURCE, orchestratorPluginTarget())
+  if (browser.error) return browser
+  if (orchestrator.error) return orchestrator
+  return { installed: browser.installed || orchestrator.installed, path: browser.path, unchanged: !browser.installed && !orchestrator.installed }
 }

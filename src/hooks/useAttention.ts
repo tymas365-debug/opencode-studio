@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react"
 import type { Studio } from "./useStudio"
-import { notify, onActivate, playChime, readFlag, setBadge, VOICE_ALERTS_KEY } from "../lib/notify"
+import { NOTIFY_ATTENTION_KEY, notify, onActivate, playChime, readFlag, setBadge, VOICE_ALERTS_KEY } from "../lib/notify"
 import { t } from "../lib/i18n"
 import { getSplitPane } from "../lib/activePane"
+import { getSessionPref, isSessionHidden } from "../lib/sessionPrefs"
 
 /**
  * Turns the live session picture into attention: an OS toast, a tray badge and
@@ -21,8 +22,12 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
     return session?.title?.trim() || t("Сессия без названия")
   }
 
-  const announce = (text: string) => {
+  const announce = (text: string, sessionID?: string) => {
     if (!readFlag(VOICE_ALERTS_KEY, false)) return
+    if (sessionID) {
+      const pref = getSessionPref(sessionID)
+      if (pref.muted || isSessionHidden(pref)) return
+    }
     void speak(text)
   }
 
@@ -37,6 +42,8 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
       knownPermissions.current.add(request.id)
       const visible = (request.sessionID === studio.activeID || request.sessionID === getSplitPane()) && document.hasFocus()
       if (visible) continue
+      const pref = getSessionPref(request.sessionID)
+      if (pref.muted || isSessionHidden(pref)) continue
       const title = titleOf(request.sessionID)
       notify({
         title: t("Нужно разрешение"),
@@ -46,7 +53,7 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
         urgency: "critical",
       })
       playChime("ask")
-      announce(t("Нужно твоё разрешение. Сессия {title} просит разрешить действие: {action}.", { title, action: request.action }))
+      announce(t("Нужно твоё разрешение. Сессия {title} просит разрешить действие: {action}.", { title, action: request.action }), request.sessionID)
     }
   }, [studio.permissions, studio.activeID, studio.sessions])
 
@@ -107,9 +114,13 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
         continue
       }
 
-      if (id === studio.activeID && document.hasFocus()) continue
+      const pref = getSessionPref(id)
+      if (pref.muted || isSessionHidden(pref)) continue
+      const attentionOnly = readFlag(NOTIFY_ATTENTION_KEY, false)
       const session = studio.sessions.find((item) => item.id === id)
       const failed = session?.outcome === "failed"
+      if (attentionOnly && !failed) continue
+      if (id === studio.activeID && document.hasFocus()) continue
       notify({
         title: failed ? t("Сессия завершилась ошибкой") : t("Сессия закончила работу"),
         body: titleOf(id),
@@ -119,7 +130,7 @@ export function useAttention(studio: Studio, speak: (text: string) => Promise<bo
       })
       if (failed) {
         playChime("ask")
-        announce(t("Сессия {title} завершилась с ошибкой. Посмотри подробности в приложении.", { title: titleOf(id) }))
+        announce(t("Сессия {title} завершилась с ошибкой. Посмотри подробности в приложении.", { title: titleOf(id) }), id)
       } else {
         playChime("done")
       }

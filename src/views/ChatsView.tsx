@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Columns2, Columns3, FileDiff as FileDiffIcon, Globe, Minimize2, MoreHorizontal, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
+import { Columns2, Columns3, Copy, FileDiff as FileDiffIcon, GitBranch, Globe, ListChecks, Minimize2, MoreHorizontal, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2, Workflow } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import type { AssistantPart, MessageInfo, ModelRef, SessionInfo } from "../lib/types"
 import { Composer } from "../components/Composer"
@@ -9,6 +9,8 @@ import { ConsolePanel } from "../components/ConsolePanel"
 import { DiffDrawer } from "../components/DiffDrawer"
 import { GoalBar } from "../components/GoalBar"
 import { GoalDialog } from "../components/GoalDialog"
+import { PlanDialog } from "../components/PlanDialog"
+import { OrchestratorDialog } from "../components/OrchestratorDialog"
 import { MultiRunDialog } from "../components/MultiRunDialog"
 import { FormPrompt } from "../components/FormPrompt"
 import { SecondaryPane } from "../components/SecondaryPane"
@@ -59,12 +61,27 @@ export function ChatsView({
   const pinned = useRef(true)
   const [diffOpen, setDiffOpen] = useState(false)
   const [goalOpen, setGoalOpen] = useState(false)
+  const [planOpen, setPlanOpen] = useState(false)
+  const [orchestratorOpen, setOrchestratorOpen] = useState(false)
+  const [selectionQuote, setSelectionQuote] = useState<string | null>(null)
+  const [planDismissed, setPlanDismissed] = useState(false)
   const [runOpen, setRunOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement>(null)
   const [confirmCompact, setConfirmCompact] = useState(false)
+  const [visibleGroups, setVisibleGroups] = useState(120)
+  const [openTabs, setOpenTabs] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("ocstudio.openTabs") || "[]")
+      const list = Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : []
+      return list.slice(-12)
+    } catch {
+      return []
+    }
+  })
+  const closedTabs = useRef<string[]>([])
   const [rejecting, setRejecting] = useState<{ id: string; reason: string } | null>(null)
   const [expandedResources, setExpandedResources] = useState<Record<string, boolean>>({})
   const splitID = useSplit()
@@ -141,6 +158,59 @@ export function ChatsView({
     return () => observer.disconnect()
   }, [])
 
+  useEffect(() => {
+    setVisibleGroups(120)
+    setPlanDismissed(false)
+  }, [studio.activeID])
+
+  // Open session tabs: the active chat joins them, and the choice survives a reload.
+  useEffect(() => {
+    if (!studio.activeID) return
+    setOpenTabs((current) => {
+      const next = current.includes(studio.activeID!)
+        ? current
+        : [...current, studio.activeID!].slice(-12)
+      try {
+        window.localStorage.setItem("ocstudio.openTabs", JSON.stringify(next))
+      } catch {
+        /* private mode */
+      }
+      return next
+    })
+  }, [studio.activeID])
+
+  const closeTab = (id: string) => {
+    setOpenTabs((current) => {
+      const index = current.indexOf(id)
+      const next = current.filter((item) => item !== id)
+      closedTabs.current = [...closedTabs.current.filter((item) => item !== id), id].slice(-20)
+      try {
+        window.localStorage.setItem("ocstudio.openTabs", JSON.stringify(next))
+      } catch {
+        /* private mode */
+      }
+      if (id === studio.activeID) {
+        const fallback = next[Math.min(index, next.length - 1)] ?? next[0]
+        if (fallback) studio.selectSession(fallback)
+        else void studio.createSession()
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.key.toLowerCase() !== "t") return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return
+      event.preventDefault()
+      const id = closedTabs.current.pop()
+      if (id) studio.selectSession(id)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [studio.selectSession])
+
   const groups = useMemo(() => {
     const result: MessageInfo[][] = []
     for (const message of studio.messages) {
@@ -150,6 +220,7 @@ export function ChatsView({
     }
     return result
   }, [studio.messages])
+  const shownGroups = groups.length > visibleGroups ? groups.slice(-visibleGroups) : groups
 
   // What the last request actually carried: new input plus the cached prefix.
   const contextUsed = useMemo(() => {
@@ -218,6 +289,14 @@ export function ChatsView({
     void voiceSpeak(text)
   }, [voiceAuto, voiceSpeak, studio.status, studio.messages, studio.live])
 
+  const planText = lastAnswer()
+  const planReady =
+    !planDismissed &&
+    studio.status !== "busy" &&
+    studio.status !== "retry" &&
+    !studio.live &&
+    (studio.activeSession?.agent === "plan" || studio.activeSession?.agent === "planner") &&
+    planText.trim().length > 20
   const model: ModelRef | null =
     studio.activeSession?.model ??
     (studio.defaultModel ? { id: studio.defaultModel.id, providerID: studio.defaultModel.providerID } : null)
@@ -361,6 +440,43 @@ export function ChatsView({
 
       <div className="flex min-h-0 min-w-0 flex-1 gap-3">
       <section className="glass relative flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl">
+        {openTabs.length > 0 && (
+          <div role="group" aria-label={t("Открытые чаты")} className="flex items-center gap-1 overflow-x-auto border-b border-line px-2 py-1.5">
+            {openTabs.map((id) => {
+              const session = studio.sessions.find((item) => item.id === id)
+              const active = id === studio.activeID
+              return (
+                <div
+                  key={id}
+                  className={`group flex h-7 max-w-[200px] shrink-0 items-center gap-1 rounded-lg border pl-2 pr-1 text-[11px] ${
+                    active
+                      ? "border-accent/35 bg-accent/10 text-text"
+                      : "border-transparent text-muted hover:border-line hover:bg-white/[0.03] hover:text-text"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => studio.selectSession(id)}
+                    title={session?.title?.trim() || id}
+                    className="min-w-0 flex-1 truncate text-left"
+                  >
+                    {session?.title?.trim() || t("Без названия")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => closeTab(id)}
+                    aria-label={t("Закрыть вкладку")}
+                    title={t("Закрыть вкладку")}
+                    className="grid size-5 shrink-0 place-items-center rounded text-faint hover:bg-white/10 hover:text-text"
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 gap-y-2 border-b border-line px-4 py-2.5">
           <label className="lg:hidden">
             <span className="sr-only">{t("Сессия")}</span>
@@ -529,6 +645,56 @@ export function ChatsView({
                   type="button"
                   role="menuitem"
                   onClick={() => {
+                    void studio.startCopySession(studio.activeID)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Copy size={13} />
+                  <span className="flex-1">{t("Новый чат в копии")}</span>
+                </button>
+                {studio.activeID && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void studio.continueInCopy(studio.activeID!)
+                      setMoreOpen(false)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                  >
+                    <GitBranch size={13} />
+                    <span className="flex-1">{t("Продолжить в копии")}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOrchestratorOpen(true)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <Workflow size={13} />
+                  <span className="flex-1">{t("Дирижёр")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlanOpen(true)
+                    setMoreOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted transition-colors hover:bg-white/[0.06] hover:text-text"
+                >
+                  <ListChecks size={13} />
+                  <span className="flex-1">{t("План задачи")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
                     setGoalOpen(true)
                     setMoreOpen(false)
                   }}
@@ -602,6 +768,11 @@ export function ChatsView({
           aria-busy={busy || Boolean(studio.live)}
           aria-label={t("Лента сообщений")}
           tabIndex={0}
+          onMouseUp={() => {
+            const selected = window.getSelection()?.toString().trim() ?? ""
+            if (selected.length >= 3 && selected.length <= 4000) setSelectionQuote(selected)
+            else setSelectionQuote(null)
+          }}
           className="scroll-area min-h-0 flex-1 overflow-y-auto px-5 py-5 outline-none"
         >
           {studio.messages.length === 0 && !studio.live && (
@@ -647,10 +818,24 @@ export function ChatsView({
           )}
 
           <div ref={content} className="w-full space-y-6 pb-24">
-            {groups.map((group, index) =>
+            {groups.length > shownGroups.length && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleGroups((value) => value + 120)}
+                  className="rounded-lg border border-line bg-white/[0.03] px-3 py-1.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text"
+                >
+                  {t("Показать предыдущие ({n})", { n: groups.length - shownGroups.length })}
+                </button>
+              </div>
+            )}
+            {shownGroups.map((group, index) =>
               group[0].type === "assistant" ? (
                 <div key={group[0].id} style={offscreen(index)}>
-                  <MessageGroup messages={group} />
+                  <MessageGroup
+                    messages={group}
+                    onFork={studio.activeID ? () => void studio.forkSession(studio.activeID!, group[group.length - 1].id) : undefined}
+                  />
                 </div>
               ) : (
                 <div key={group[0].id} style={offscreen(index)}>
@@ -796,6 +981,73 @@ export function ChatsView({
           />
         )}
 
+        {selectionQuote && (
+          <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[11.5px] text-muted">
+            <span className="min-w-0 flex-1 truncate" title={selectionQuote}>
+              {t("Выделено")}: «{selectionQuote.replace(/\s+/g, " ").slice(0, 140)}»
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                queueCompose(`> ${selectionQuote.replace(/\n/g, "\n> ")}\n\n`)
+                setSelectionQuote(null)
+                window.getSelection()?.removeAllRanges()
+              }}
+              className="h-7 shrink-0 rounded-lg bg-accent px-2.5 text-[11px] font-medium text-on-accent transition-opacity hover:opacity-90"
+            >
+              {t("Цитировать в чат")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectionQuote(null)}
+              className="h-7 shrink-0 rounded-lg border border-line px-2 text-[11px] text-muted hover:text-text"
+            >
+              {t("Отмена")}
+            </button>
+          </div>
+        )}
+
+        {planReady && (
+          <div className="mx-4 mb-2 rounded-xl border border-accent/30 bg-accent/[0.06] p-3">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-accent">
+              <ListChecks size={12} />
+              {t("Агент составил план — выполнить?")}
+            </div>
+            <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted">
+              {planText.slice(0, 800)}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanDismissed(true)
+                  void studio.executePlan(planText)
+                }}
+                className="h-7 rounded-lg bg-accent px-3 text-[11px] font-medium text-on-accent transition-opacity hover:opacity-90"
+              >
+                {t("Выполнить план")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanDismissed(true)
+                  queueCompose(planText)
+                }}
+                className="h-7 rounded-lg border border-line px-3 text-[11px] text-muted transition-colors hover:text-text"
+              >
+                {t("Поправить в чате")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanDismissed(true)}
+                className="h-7 rounded-lg px-2 text-[11px] text-faint transition-colors hover:text-text"
+              >
+                {t("Скрыть")}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div ref={composerRef}>
           {consoleOpen && (
             <ConsolePanel directory={studio.directory} onClose={() => setConsoleOpen(false)} />
@@ -870,8 +1122,29 @@ export function ChatsView({
             fallbackModel={model}
             contextUsed={contextUsed}
             status={studio.status}
+            messages={studio.messages}
+            onCompact={() => studio.activeID && void studio.compactSession(studio.activeID)}
+            sessions={studio.sessions}
+            activity={studio.activity}
+            onOpenSession={studio.selectSession}
+            onStopSession={(id) => void studio.stopSession(id)}
           />
         ))}
+
+      <OrchestratorDialog
+        open={orchestratorOpen}
+        onClose={() => setOrchestratorOpen(false)}
+        onStart={(text) => void studio.startOrchestrator(text)}
+      />
+
+      <PlanDialog
+        open={planOpen}
+        onClose={() => setPlanOpen(false)}
+        onStart={(text) => {
+          setPlanDismissed(false)
+          void studio.startPlan(text)
+        }}
+      />
 
       <GoalDialog
         open={goalOpen}
@@ -899,6 +1172,7 @@ export function ChatsView({
       <DiffDrawer
         open={diffOpen}
         sessionID={studio.activeID}
+        cwd={studio.activeSession?.location?.directory || studio.directory}
         diffs={studio.diff}
         loading={studio.diffLoading}
         onClose={() => setDiffOpen(false)}

@@ -5,14 +5,14 @@ import { t } from "../lib/i18n"
 
 
 const REASON: Record<NonNullable<SessionGoal["reason"]>, string> = {
-  permission: t("ждёт разрешения"),
-  budget: t("бюджет израсходован"),
-  turns: t("лимит ходов"),
+  permission: t("ждёт разрешения — ответь в чате и нажми «Продолжить»"),
+  budget: t("израсходован бюджет токенов"),
+  turns: t("достигнут лимит ходов"),
   reload: t("после перезапуска"),
-  "no-progress": t("два хода без действий"),
-  failed: t("сессия упала"),
+  "no-progress": t("два хода подряд без действий — агент застрял"),
+  failed: t("сессия завершилась ошибкой"),
   "send-failed": t("запрос не отправился"),
-  user: t("остановлено"),
+  user: t("остановлено вручную"),
 }
 
 export function GoalBar({
@@ -105,6 +105,17 @@ export function GoalBar({
             <Square size={9} fill="currentColor" />
           </button>
         </span>
+      )}
+
+      {goal.status === "stopped" && (
+        <button
+          type="button"
+          onClick={onResume}
+          className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 font-mono text-[10px] uppercase tracking-[0.1em] text-accent transition-colors hover:bg-accent/20"
+        >
+          <Play size={9} />
+          {t("Продолжить")}
+        </button>
       )}
 
       {finished && (

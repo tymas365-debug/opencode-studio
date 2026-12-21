@@ -13,7 +13,7 @@ import { readSettings, writeSettings } from "./settings.mjs"
 import { effectiveFeed, isGithubFeed, isNewer, parseManifest } from "./update.mjs"
 import { detectChecks, runCheck } from "./checks.mjs"
 import { listJobs, removeJob, runJob, saveJob, toggleJob } from "./schedule.mjs"
-import { findInProject, listDirectory, readFile } from "./files.mjs"
+import { findInProject, listDirectory, readFile, readFileRaw } from "./files.mjs"
 import { readShell, resizeShell, startShell, stopShell, writeShell } from "./console.mjs"
 import { searchMessages } from "./search.mjs"
 import { applyChanges, copyChanges, createIsolated, listIsolated, openIsolated, removeIsolated, sweepIsolated } from "./worktree.mjs"
@@ -689,6 +689,45 @@ function findGitRepos(root, limit = 12) {
   return found
 }
 
+/** A ready-to-edit commit message or PR description built from the current diff. */
+async function gitDraft(cwd, kind = "commit") {
+  const inside = (await runCli("git", ["rev-parse", "--is-inside-work-tree"], cwd, 8000)).stdout.trim()
+  if (inside !== "true") return { ok: false, error: "not-a-repository" }
+  const status = await runCli("git", ["status", "--porcelain"], cwd, 12000)
+  const files = status.stdout
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 3)
+    .map((line) => ({ code: line.slice(0, 2).trim() || "?", path: line.slice(3).trim() }))
+  const label = (code) => {
+    if (code.includes("A") || code === "??") return "добавлен"
+    if (code.includes("D")) return "удалён"
+    if (code.includes("R")) return "переименован"
+    return "изменён"
+  }
+  const names = files.map((file) => file.path)
+  const shown = names.slice(0, 5)
+  const rest = names.length - shown.length
+  const tail = rest > 0 ? ` и ещё ${rest}` : ""
+  let title
+  if (files.length === 0) {
+    title = "Обновление проекта"
+  } else if (files.every((file) => label(file.code) === "добавлен")) {
+    title = `Добавлены: ${shown.join(", ")}${tail}`
+  } else if (files.every((file) => label(file.code) === "удалён")) {
+    title = `Удалены: ${shown.join(", ")}${tail}`
+  } else {
+    title = `Обновлены: ${shown.join(", ")}${tail}`
+  }
+  const bullets = files.slice(0, 20).map((file) => `- ${label(file.code)}: ${file.path}`)
+  const stat = (await runCli("git", ["diff", "--stat", "HEAD"], cwd, 15000)).stdout.trim().split(/\r?\n/).filter(Boolean)
+  const summary = stat.length ? stat[stat.length - 1].trim() : ""
+  const message = files.length ? `${title}\n\n${bullets.join("\n")}` : `${title}\n\nНебольшие правки в проекте.`
+  const body = files.length
+    ? `## Что изменилось\n\n${bullets.join("\n")}\n\n## Проверка\n\n- [ ] локальные проверки прошли\n${summary ? `\n_${summary}_\n` : ""}`
+    : "## Что изменилось\n\nНебольшие правки в проекте."
+  return { ok: true, title, message, body, files: files.length }
+}
+
 async function gitChanges(cwd) {
   const failed = (await runCli("git", ["rev-parse", "--is-inside-work-tree"], cwd, 8000)).stdout.trim()
   if (failed !== "true") return { ok: false, error: "not-a-repository" }
@@ -717,6 +756,28 @@ async function gitChanges(cwd) {
   }
 }
 
+/** Reverts one file from the session diff: tracked files go back to HEAD, new files are removed. */
+async function gitRestoreFile(cwd, target) {
+  const file = String(target || "").replace(/\\/g, "/").replace(/^\.\//, "")
+  if (!file || file.includes("..") || path.isAbsolute(file)) return { ok: false, error: "bad-path" }
+  const tracked = await runCli("git", ["ls-files", "--error-unmatch", "--", file], cwd, 8000)
+  if (tracked.ok) {
+    const result = await runCli("git", ["checkout", "--", file], cwd, 15000)
+    return result.ok
+      ? { ok: true, action: "restored" }
+      : { ok: false, error: (result.stderr || result.stdout).trim().slice(-500) }
+  }
+  const root = path.resolve(cwd)
+  const full = path.resolve(root, file)
+  if (!full.startsWith(root + path.sep)) return { ok: false, error: "outside-workspace" }
+  try {
+    fs.rmSync(full, { force: true })
+    return { ok: true, action: "removed" }
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) }
+  }
+}
+
 /** The human side of git: stage everything, commit with a message, push. */
 async function gitCommit(cwd, message) {
   const text = String(message || "").trim()
@@ -733,6 +794,10 @@ async function gitCommit(cwd, message) {
 
 async function gitPush(cwd) {
   const branch = (await runCli("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 8000)).stdout.trim()
+  // A branch name starting with "-" could be read by git as an option; refuse it.
+  if (!branch || branch.startsWith("-") || /[\s~^:?*[\\]/.test(branch)) {
+    return { ok: false, error: "bad-branch", output: `invalid branch name: ${branch}` }
+  }
   const upstream = await runCli("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd, 8000)
   const args = upstream.ok ? ["push"] : ["push", "-u", "origin", branch]
   const push = await runCli("git", args, cwd, 180_000)
@@ -865,6 +930,16 @@ async function githubPulls(cwd) {
   return { ok: true, pulls: parseJson(result.stdout, []) }
 }
 
+async function githubMerge(cwd, number, method = "merge") {
+  const pr = Number(number)
+  if (!Number.isInteger(pr) || pr <= 0) return { ok: false, error: "bad-pr-number" }
+  const flag = method === "squash" ? "--squash" : method === "rebase" ? "--rebase" : "--merge"
+  const result = await runCli("gh", ["pr", "merge", String(pr), flag], cwd, 60000)
+  return result.ok
+    ? { ok: true, output: `${result.stdout}${result.stderr}`.trim().slice(-1000) }
+    : { ok: false, error: (result.stderr || result.stdout).trim().slice(0, 800) }
+}
+
 async function githubCreate(cwd, payload) {
   const title = String(payload?.title || "").trim()
   const body = String(payload?.body || "")
@@ -876,6 +951,129 @@ async function githubCreate(cwd, payload) {
   return result.ok
     ? { ok: true, url, output: result.stdout.trim() }
     : { ok: false, error: (result.stderr || result.stdout).trim().slice(0, 800) }
+}
+
+async function serviceRequest(service, route, method = "GET", body) {
+  const response = await fetch(`${service.url}${route}`, {
+    method,
+    headers: {
+      authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString("base64")}`,
+      ...(body ? { "content-type": "application/json" } : {}),
+      accept: "application/json",
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json().catch(() => ({}))
+}
+
+/** Tools for the "Conductor" session: start, watch, message and stop other sessions. */
+async function orchestratorCommand(action, args = {}) {
+  const service = readService(true)
+  if (!service) return { ok: false, error: "opencode-offline" }
+  const serviceUrl = service.url
+  if (action === "status") {
+    const payload = await serviceRequest({ ...service, url: serviceUrl }, "/api/session?limit=100&order=desc")
+    const sessions = (Array.isArray(payload?.data) ? payload.data : []).map((session) => {
+      const busy = Number(session.time?.busy) || 0
+      const idle = Number(session.time?.idle) || 0
+      return {
+        id: session.id,
+        title: session.title || "",
+        parentID: session.parentID || null,
+        directory: session.location?.directory || null,
+        outcome: session.outcome || null,
+        working: busy > 0 && busy > idle,
+        updated: session.time?.updated || null,
+      }
+    })
+    return { ok: true, sessions }
+  }
+  if (action === "start") {
+    const prompt = String(args.prompt || "").trim()
+    if (!prompt) return { ok: false, error: "prompt-required" }
+    let directory = safeDirectory(args.directory) || os.homedir()
+    if (args.worktree) {
+      try {
+        const copy = await createIsolated({ directory })
+        if (copy?.path) directory = copy.path
+      } catch {
+        /* worktree failed: fall back to the original folder */
+      }
+    }
+    const created = await serviceRequest(service, "/api/session", "POST", { location: { directory } })
+    const sessionID = created?.data?.id
+    if (!sessionID) return { ok: false, error: "no-session" }
+    await serviceRequest(service, `/api/session/${sessionID}/prompt`, "POST", { text: prompt })
+    return { ok: true, sessionID, directory }
+  }
+  if (action === "send") {
+    const sessionID = String(args.sessionID || "").trim()
+    const text = String(args.text || "").trim()
+    if (!sessionID || !text) return { ok: false, error: "sessionID-and-text-required" }
+    await serviceRequest(service, `/api/session/${sessionID}/prompt`, "POST", { text })
+    return { ok: true, sessionID }
+  }
+  if (action === "interrupt") {
+    const sessionID = String(args.sessionID || "").trim()
+    if (!sessionID) return { ok: false, error: "sessionID-required" }
+    await serviceRequest(service, `/api/session/${sessionID}/interrupt`, "POST", {})
+    return { ok: true, sessionID }
+  }
+  if (action === "wait") {
+    const ids = Array.isArray(args.sessionIDs) ? args.sessionIDs.map(String).filter(Boolean) : []
+    if (!ids.length) return { ok: false, error: "sessionIDs-required" }
+    const timeoutMs = Math.min(120_000, Math.max(2_000, (Number(args.timeoutSeconds) || 30) * 1000))
+    const deadline = Date.now() + timeoutMs
+    let pending = new Set(ids)
+    const statuses = {}
+    while (Date.now() < deadline) {
+      const payload = await serviceRequest(service, "/api/session?limit=100&order=desc")
+      const list = Array.isArray(payload?.data) ? payload.data : []
+      for (const id of [...pending]) {
+        const session = list.find((item) => item.id === id)
+        if (!session) {
+          statuses[id] = { status: "missing" }
+          pending.delete(id)
+          continue
+        }
+        const busy = Number(session.time?.busy) || 0
+        const idle = Number(session.time?.idle) || 0
+        const working = busy > 0 && busy > idle
+        if (!working) {
+          statuses[id] = { status: "done", outcome: session.outcome || "succeeded", title: session.title || "" }
+          pending.delete(id)
+        } else {
+          statuses[id] = { status: "working", title: session.title || "" }
+        }
+      }
+      if (pending.size === 0) break
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+    for (const id of pending) statuses[id] = { status: "timeout" }
+    const results = []
+    for (const id of ids) {
+      let lastText = ""
+      try {
+        const messages = await serviceRequest(service, `/api/session/${id}/message?limit=4&order=desc`)
+        const list = Array.isArray(messages?.data) ? messages.data : []
+        const assistant = list.find((message) => message.type === "assistant")
+        if (assistant) {
+          lastText = (assistant.content ?? [])
+            .filter((part) => part.type === "text" && part.text)
+            .map((part) => part.text)
+            .join("\n")
+            .slice(0, 1200)
+        }
+      } catch {
+        /* no summary */
+      }
+      results.push({ sessionID: id, ...statuses[id], lastText })
+    }
+    return { ok: true, results }
+  }
+  return { ok: false, error: "unknown-action" }
 }
 
 export function localApi() {
@@ -973,7 +1171,15 @@ export function localApi() {
       if (url === "/local/search" && req.method === "GET") {
         const query = new URL(req.url || "/", "http://local").searchParams
         const limit = Math.min(40, Number(query.get("limit") || 20) || 20)
-        return json(res, 200, searchMessages(String(query.get("q") || ""), limit))
+        return json(
+          res,
+          200,
+          searchMessages(String(query.get("q") || ""), limit, {
+            role: query.get("role") || undefined,
+            project: query.get("project") || undefined,
+            sinceDays: query.get("sinceDays") || undefined,
+          }),
+        )
       }
 
       // ---- isolated copies for a run -----------------------------------
@@ -1179,6 +1385,37 @@ export function localApi() {
         return json(res, 200, await readFile(cwd, query.get("path") || ""))
       }
 
+      if (url === "/local/file/raw" && req.method === "GET") {
+        const query = new URL(req.url, "http://local").searchParams
+        const cwd = safeDirectory(query.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        const target = String(query.get("path") || "")
+        const raw = await readFileRaw(cwd, target)
+        if (!raw.ok) return json(res, 404, { ok: false, error: raw.error })
+        const types = {
+          ".pdf": "application/pdf",
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".gif": "image/gif",
+          ".webp": "image/webp",
+          ".svg": "image/svg+xml",
+          ".mp4": "video/mp4",
+          ".webm": "video/webm",
+          ".mp3": "audio/mpeg",
+          ".wav": "audio/wav",
+        }
+        const type = types[path.extname(target).toLowerCase()] || "application/octet-stream"
+        res.writeHead(200, {
+          "content-type": type,
+          "content-length": raw.buffer.length,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        })
+        res.end(raw.buffer)
+        return
+      }
+
       if (url === "/local/find" && req.method === "GET") {
         const query = new URL(req.url, "http://local").searchParams
         const cwd = safeDirectory(query.get("cwd"))
@@ -1249,6 +1486,13 @@ export function localApi() {
         return json(res, 200, await gitChanges(cwd))
       }
 
+      if (url === "/local/git/draft" && req.method === "GET") {
+        const query = new URL(req.url, "http://local").searchParams
+        const cwd = safeDirectory(query.get("cwd"))
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await gitDraft(cwd, query.get("kind") === "pr" ? "pr" : "commit"))
+      }
+
       if (url === "/local/git/repos" && req.method === "GET") {
         const cwd = safeDirectory(new URL(req.url, "http://local").searchParams.get("cwd"))
         if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
@@ -1261,6 +1505,17 @@ export function localApi() {
           const cwd = safeDirectory(body?.cwd)
           if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
           return json(res, 200, await gitCommit(cwd, body?.message))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
+      }
+
+      if (url === "/local/git/restore" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          const cwd = safeDirectory(body?.cwd)
+          if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+          return json(res, 200, await gitRestoreFile(cwd, body?.path))
         } catch (error) {
           return json(res, 400, { ok: false, error: String(error?.message || error) })
         }
@@ -1295,6 +1550,18 @@ export function localApi() {
         return json(res, 200, await githubPulls(cwd))
       }
 
+      if (url === "/local/github/merge" && req.method === "POST") {
+        let payload = {}
+        try {
+          payload = JSON.parse(await readBody(req))
+        } catch {
+          payload = {}
+        }
+        const cwd = safeDirectory(payload.cwd)
+        if (!cwd) return json(res, 400, { ok: false, error: "bad-cwd" })
+        return json(res, 200, await githubMerge(cwd, payload.number, payload.method))
+      }
+
       if (url === "/local/github/create" && req.method === "POST") {
         let payload = {}
         try {
@@ -1305,6 +1572,15 @@ export function localApi() {
         const cwd = safeDirectory(payload.cwd)
         if (!cwd) return json(res, 400, { error: "bad-cwd" })
         return json(res, 200, await githubCreate(cwd, payload))
+      }
+
+      if (url === "/local/orchestrator/command" && req.method === "POST") {
+        try {
+          const body = JSON.parse(await readBody(req))
+          return json(res, 200, await orchestratorCommand(String(body?.action || ""), body?.args || {}))
+        } catch (error) {
+          return json(res, 400, { ok: false, error: String(error?.message || error) })
+        }
       }
 
       if (url === "/local/service/ensure" && req.method === "POST") {

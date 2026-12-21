@@ -29,6 +29,40 @@ import type {
 import { t } from "../lib/i18n"
 import { notify, playChime } from "../lib/notify"
 import { declaredDone, goalPrompt, GOALS_KEY, goalTokens, loadGoals, toolCount } from "../lib/goal"
+import { markSessionSeen, revealAfterReply } from "../lib/sessionPrefs"
+
+const AUTO_RESUME_KEY = "ocstudio.autoResume"
+
+export interface AutoResume {
+  sessionID: string
+  text: string
+  attachments: Attachment[]
+  at: number
+  reason?: string
+}
+
+function loadAutoResume(): AutoResume | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(AUTO_RESUME_KEY) || "null")
+    if (!parsed || typeof parsed !== "object") return null
+    if (typeof parsed.sessionID !== "string" || typeof parsed.text !== "string") return null
+    const at = Number(parsed.at)
+    if (!Number.isFinite(at)) return null
+    return {
+      sessionID: parsed.sessionID,
+      text: parsed.text,
+      attachments: Array.isArray(parsed.attachments) ? (parsed.attachments as Attachment[]) : [],
+      at,
+      reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+function limitLike(message: string): boolean {
+  return /limit|quota|usage|rate|too many|429|resets|лимит/i.test(message || "")
+}
 
 
 interface StudioState {
@@ -248,6 +282,35 @@ export function useStudio() {
   const [archiveUndo, setArchiveUndo] = useState<ArchiveUndo | null>(null)
   const [activity, setActivity] = useState<Record<string, SessionActivity>>({})
   const [background, setBackground] = useState<string[]>([])
+  const [autoResume, setAutoResumeState] = useState<AutoResume | null>(loadAutoResume)
+  const autoResumeRef = useRef(autoResume)
+  autoResumeRef.current = autoResume
+  const resumeBusy = useRef(false)
+  const setAutoResume = useCallback((value: AutoResume | null) => {
+    autoResumeRef.current = value
+    setAutoResumeState(value)
+    try {
+      if (value) window.localStorage.setItem(AUTO_RESUME_KEY, JSON.stringify(value))
+      else window.localStorage.removeItem(AUTO_RESUME_KEY)
+    } catch {
+      /* private mode */
+    }
+  }, [])
+  const nextLimitResetAt = useCallback((): number | null => {
+    const limits = stateRef.current.limits
+    const meters = [limits?.go?.rolling, limits?.go?.weekly, limits?.go?.monthly].filter(Boolean) as {
+      limited?: boolean
+      resetsAt?: number
+      percent?: number
+    }[]
+    const now = Date.now()
+    const blocked = meters
+      .filter((meter) => (meter.limited || (meter.percent ?? 0) >= 100) && Number(meter.resetsAt) > now)
+      .map((meter) => Number(meter.resetsAt))
+    if (blocked.length) return Math.min(...blocked)
+    const future = meters.map((meter) => Number(meter.resetsAt)).filter((value) => Number.isFinite(value) && value > now)
+    return future.length ? Math.min(...future) : null
+  }, [])
   const activeRef = useRef<string | null>(null)
   const refreshTimer = useRef<number | null>(null)
   const liveRef = useRef<LiveMessage | null>(null)
@@ -501,6 +564,7 @@ export function useStudio() {
   /** Marks a session idle everywhere at once: activity, goal loop, active chat. */
   const settleIdle = useCallback(
     (sessionID: string, finishedAt = Date.now()) => {
+      revealAfterReply(sessionID)
       trackActivity(sessionID, {
         status: "idle",
         tool: undefined,
@@ -994,10 +1058,44 @@ export function useStudio() {
     return () => window.clearInterval(timer)
   }, [anyBusy, reconcileBusy])
 
+  // A prompt stopped by a usage limit is retried automatically when the limit resets.
+  useEffect(() => {
+    const pending = autoResume
+    if (!pending) return
+    const delay = Math.max(250, pending.at - Date.now())
+    const timer = window.setTimeout(async () => {
+      const current = autoResumeRef.current
+      if (!current || resumeBusy.current) return
+      resumeBusy.current = true
+      try {
+        await api.prompt(current.sessionID, current.text, current.attachments ?? [])
+        setAutoResume(null)
+        trackActivity(current.sessionID, { status: "busy", tool: undefined, summary: undefined, detail: undefined })
+        void refreshSessions()
+        if (activeRef.current === current.sessionID) {
+          window.setTimeout(() => void loadMessages(current.sessionID), 250)
+        }
+      } catch (error) {
+        const message = error instanceof ApiError ? error.message : String(error)
+        if (limitLike(message)) {
+          const nextAt = nextLimitResetAt() ?? Date.now() + 60_000
+          setAutoResume({ ...current, at: Math.max(Date.now() + 1000, nextAt), reason: message })
+        } else {
+          setAutoResume(null)
+          setActionError(t("Автопродолжение не удалось: {error}", { error: message }))
+        }
+      } finally {
+        resumeBusy.current = false
+      }
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [autoResume, loadMessages, nextLimitResetAt, refreshSessions, setAutoResume, trackActivity])
+
   // ---- actions ------------------------------------------------------------
   const selectSession = useCallback(
     (sessionID: string) => {
       activeRef.current = sessionID
+      markSessionSeen(sessionID)
       resetLive()
       setBackground((current) => current.filter((item) => item !== sessionID))
       patch({ activeID: sessionID, messages: [], live: null, status: "unknown", loadingMessages: true })
@@ -1321,6 +1419,14 @@ export function useStudio() {
           status: "idle",
         }))
         trackActivity(sessionID, { status: "idle", tool: undefined, toolStarted: undefined, summary: undefined, detail: undefined, finished: Date.now() })
+        const message = error instanceof ApiError ? error.message : error instanceof Error ? error.message : ""
+        if (limitLike(message)) {
+          const at = nextLimitResetAt() ?? Date.now() + 30_000
+          setAutoResume({ sessionID, text: trimmed, attachments, at, reason: message })
+          const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          setActionError(t("Лимит исчерпан — задача продолжится автоматически в {time}.", { time }))
+          return true
+        }
         setActionError(
           error instanceof ApiError
             ? t("{error} — текст вернулся в поле ввода", { error: error.message })
@@ -1329,7 +1435,7 @@ export function useStudio() {
         return false
       }
     },
-    [createSession, refreshSessions, resetLive, state.commands, trackActivity],
+    [createSession, nextLimitResetAt, refreshSessions, resetLive, setAutoResume, state.commands, trackActivity],
   )
 
   const stop = useCallback(async () => {
@@ -1545,9 +1651,9 @@ export function useStudio() {
   )
 
   const forkSession = useCallback(
-    async (sessionID: string) => {
+    async (sessionID: string, before?: string) => {
       try {
-        const result = await api.fork(sessionID)
+        const result = await api.fork(sessionID, before)
         const session = result.data
         setState((current) => ({
           ...current,
@@ -1564,6 +1670,199 @@ export function useStudio() {
       }
     },
     [loadMessages, patch, resetLive],
+  )
+
+  /** Creates a new session inside a fresh isolated copy of the project folder. */
+  const startCopySession = useCallback(
+    async (sourceID?: string | null) => {
+      const directory =
+        (sourceID && stateRef.current.sessions.find((session) => session.id === sourceID)?.location?.directory) ||
+        stateRef.current.directory
+      if (!directory) {
+        setActionError(t("Сначала выбери рабочую папку проекта"))
+        return null
+      }
+      try {
+        const answer = await local.createWorktree(directory)
+        const target = answer?.run?.path
+        if (!answer?.ok || !target) {
+          setActionError(t("Не удалось создать копию проекта"))
+          return null
+        }
+        const created = await api.createSession(target)
+        const session = created.data
+        setState((current) => ({ ...current, sessions: sortSessions([session, ...current.sessions]) }))
+        activeRef.current = session.id
+        resetLive()
+        patch({ activeID: session.id, messages: [], live: null, status: "idle" })
+        void refreshCopies()
+        return session
+      } catch (error) {
+        setActionError(error instanceof ApiError ? error.message : t("Не удалось открыть чат в копии"))
+        return null
+      }
+    },
+    [patch, refreshCopies, resetLive],
+  )
+
+  /** Handoff: copies the project and carries the current conversation context into a new chat there. */
+  const continueInCopy = useCallback(
+    async (sessionID: string) => {
+      const source = stateRef.current.sessions.find((session) => session.id === sessionID)
+      const directory = source?.location?.directory || stateRef.current.directory
+      if (!directory) {
+        setActionError(t("Сначала выбери рабочую папку проекта"))
+        return null
+      }
+      try {
+        const answer = await local.createWorktree(directory)
+        const target = answer?.run?.path
+        if (!answer?.ok || !target) {
+          setActionError(t("Не удалось создать копию проекта"))
+          return null
+        }
+        const created = await api.createSession(target)
+        const fresh = created.data
+        setState((current) => ({ ...current, sessions: sortSessions([fresh, ...current.sessions]) }))
+        activeRef.current = fresh.id
+        resetLive()
+        patch({ activeID: fresh.id, messages: [], live: null, status: "busy" })
+        void refreshCopies()
+        let summary = ""
+        try {
+          const history = await api.messages(sessionID, { limit: 12, order: "desc" })
+          summary = [...(history.data ?? [])]
+            .reverse()
+            .filter((message) => message.type === "user" || message.type === "assistant")
+            .map((message) => {
+              const text =
+                message.type === "user"
+                  ? message.text ?? ""
+                  : (message.content ?? [])
+                      .filter((part) => part.type === "text" && part.text)
+                      .map((part) => part.text ?? "")
+                      .join("\n")
+              const flat = text.replace(/\s+/g, " ").trim().slice(0, 500)
+              return flat ? `${message.type === "user" ? t("Пользователь") : t("Агент")}: ${flat}` : ""
+            })
+            .filter(Boolean)
+            .join("\n")
+        } catch {
+          /* an empty summary still lets the copy start */
+        }
+        const prompt = [
+          t("Продолжаем работу в отдельной копии проекта."),
+          summary ? `\n${t("Краткий контекст предыдущей сессии")}:\n${summary}\n` : "",
+          t("Продолжи с того места, где остановились."),
+        ].join("\n")
+        try {
+          await api.prompt(fresh.id, prompt)
+          trackActivity(fresh.id, { status: "busy", tool: undefined, summary: undefined, detail: undefined })
+        } catch {
+          patch({ status: "idle" })
+        }
+        window.setTimeout(() => void loadMessages(fresh.id), 400)
+        return fresh
+      } catch (error) {
+        setActionError(error instanceof ApiError ? error.message : t("Не удалось продолжить в копии"))
+        return null
+      }
+    },
+    [loadMessages, patch, refreshCopies, resetLive, trackActivity],
+  )
+
+  /** Plan first: asks the plan agent for a step-by-step plan without touching files. */
+  const startPlan = useCallback(
+    async (input: string) => {
+      const text = input.trim()
+      if (!text) return
+      let id = activeRef.current
+      if (!id) {
+        const session = await createSession()
+        if (!session) return
+        id = session.id
+      }
+      const planAgent = stateRef.current.agents.find((agent) => agent.id === "plan" || agent.id === "planner")?.id
+      if (planAgent) {
+        try {
+          await api.setAgent(id, planAgent)
+        } catch {
+          /* the prompt still asks for a plan */
+        }
+      }
+      trackActivity(id, { status: "busy", tool: undefined, summary: undefined, detail: undefined })
+      try {
+        await api.prompt(
+          id,
+          `Составь пошаговый план для задачи ниже. Пока ничего не меняй и не выполняй — только верни план шагами (список с пунктами [ ]), рисками и способом проверки результата.\n\nЗадача: ${text}`,
+        )
+        void refreshSessions()
+      } catch (error) {
+        trackActivity(id, { status: "idle", tool: undefined, toolStarted: undefined, summary: undefined, detail: undefined, finished: Date.now() })
+        setActionError(error instanceof ApiError ? error.message : t("Не удалось запросить план"))
+      }
+    },
+    [createSession, refreshSessions, trackActivity],
+  )
+
+  /** Confirms the plan: switches back to the build agent and asks it to execute step by step. */
+  const executePlan = useCallback(
+    async (planText: string) => {
+      const id = activeRef.current
+      if (!id) return
+      try {
+        await api.setAgent(id, "build")
+      } catch {
+        /* keep the current agent */
+      }
+      trackActivity(id, { status: "busy", tool: undefined, summary: undefined, detail: undefined })
+      try {
+        await api.prompt(
+          id,
+          `Выполни этот план по шагам. Отмечай выполненные шаги и в конце проверь результат.\n\n${planText}`,
+        )
+        void refreshSessions()
+      } catch (error) {
+        trackActivity(id, { status: "idle", tool: undefined, toolStarted: undefined, summary: undefined, detail: undefined, finished: Date.now() })
+        setActionError(error instanceof ApiError ? error.message : t("Не удалось запустить выполнение плана"))
+      }
+    },
+    [refreshSessions, trackActivity],
+  )
+
+  /** "Conductor" chat: a session with tools to start and watch other sessions. */
+  const startOrchestrator = useCallback(
+    async (input: string) => {
+      const goal = input.trim()
+      if (!goal) return
+      try {
+        const created = await api.createSession(stateRef.current.directory || undefined)
+        const session = created.data
+        setState((current) => ({ ...current, sessions: sortSessions([session, ...current.sessions]) }))
+        activeRef.current = session.id
+        resetLive()
+        patch({ activeID: session.id, messages: [], live: null, status: "busy" })
+        const prompt = [
+          "Ты — Дирижёр (Conductor) в OpenCode Studio. Твоя задача — выполнить цель пользователя, раздавая работу отдельным сессиям через инструменты studio_orchestrator_start_task, studio_orchestrator_list_sessions, studio_orchestrator_wait_sessions, studio_orchestrator_send_message и studio_orchestrator_interrupt_session.",
+          "",
+          "Правила:",
+          "- Раздели цель на 2–4 независимые задачи и запусти их в отдельных сессиях (для правок в одном проекте используй worktree=true, чтобы копии не мешали друг другу).",
+          "- Дождись завершения через wait_sessions, проверь результаты, при необходимости отправь уточнения.",
+          "- Сам не правь файлы в основной папке; твоя работа — управлять исполнителями и собрать итог.",
+          "- Верни короткий отчёт: что сделано, какие сессии созданы, что осталось сделать.",
+          "",
+          "Цель пользователя:",
+          goal,
+        ].join("\n")
+        await api.prompt(session.id, prompt)
+        trackActivity(session.id, { status: "busy", tool: t("Дирижёр"), summary: undefined, detail: undefined })
+        window.setTimeout(() => void loadMessages(session.id), 400)
+        void refreshSessions()
+      } catch (error) {
+        setActionError(error instanceof ApiError ? error.message : t("Не удалось запустить дирижёра"))
+      }
+    },
+    [loadMessages, patch, refreshSessions, resetLive, trackActivity],
   )
 
   const compactSession = useCallback(
@@ -1673,6 +1972,8 @@ export function useStudio() {
     activity,
     background,
     working,
+    autoResume,
+    cancelAutoResume: () => setAutoResume(null),
     goals,
     onStudioEvent,
     setSessionModel,
@@ -1721,6 +2022,11 @@ export function useStudio() {
     renameSession,
     deleteSession,
     forkSession,
+    startCopySession,
+    continueInCopy,
+    startPlan,
+    executePlan,
+    startOrchestrator,
     compactSession,
     archiveSession,
     setAgent,

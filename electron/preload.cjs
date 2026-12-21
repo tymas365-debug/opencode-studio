@@ -24,5 +24,6 @@ contextBridge.exposeInMainWorld("studio", {
     ipcRenderer.on("studio:browser:open", handler)
     return () => ipcRenderer.removeListener("studio:browser:open", handler)
   },
+  openSessionWindow: (sessionID) => ipcRenderer.send("studio:session-window", sessionID),
   openNote: () => ipcRenderer.send("studio:note:open"),
 })

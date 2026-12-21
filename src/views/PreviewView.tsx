@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, MousePointerClick, RefreshCw, Send, TriangleAlert } from "lucide-react"
 import { t } from "../lib/i18n"
+import type { Studio } from "../hooks/useStudio"
 
 
 interface Picked {
@@ -61,22 +62,157 @@ new Promise((resolve) => {
 })
 `
 
-export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) => void }) {
+const RECORD_START = `
+(() => {
+  const selectorOf = (node) => {
+    const parts = [];
+    let current = node;
+    for (let depth = 0; current && current.nodeType === 1 && depth < 4; depth += 1) {
+      let part = current.tagName.toLowerCase();
+      if (current.id) part += '#' + current.id;
+      else if (current.classList && current.classList.length) part += '.' + [...current.classList].slice(0, 2).join('.');
+      parts.unshift(part);
+      current = current.parentElement;
+    }
+    return parts.join(' > ');
+  };
+  window.__studioRecorded = [];
+  const handler = (event) => {
+    const el = event.target;
+    if (!el || el.nodeType !== 1) return;
+    const input = event.type === 'change' && ('value' in el) && /^(input|textarea|select)$/i.test(el.tagName);
+    if (input) window.__studioRecorded.push({ type: 'input', selector: selectorOf(el), value: String(el.value ?? '') });
+    else if (event.type === 'click') window.__studioRecorded.push({ type: 'click', selector: selectorOf(el) });
+  };
+  window.__studioRecorder = handler;
+  document.addEventListener('click', handler, true);
+  document.addEventListener('change', handler, true);
+  return true;
+})()
+`
+
+const RECORD_STOP = `
+(() => {
+  const handler = window.__studioRecorder;
+  if (handler) {
+    document.removeEventListener('click', handler, true);
+    document.removeEventListener('change', handler, true);
+  }
+  window.__studioRecorder = null;
+  return window.__studioRecorded || [];
+})()
+`
+
+interface RecordedStep {
+  type: "click" | "input"
+  selector: string
+  value?: string
+}
+
+function replayScript(steps: RecordedStep[]): string {
+  return `(async () => {
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    let done = 0;
+    for (const step of ${JSON.stringify(steps)}) {
+      const el = document.querySelector(step.selector);
+      if (!el) continue;
+      if (step.type === 'input') {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, step.value ?? ''); else el.value = step.value ?? '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        el.click();
+      }
+      done += 1;
+      await sleep(350);
+    }
+    return done;
+  })()`
+}
+
+export function PreviewView({ onSendToAgent, studio }: { onSendToAgent: (text: string) => void; studio?: Studio }) {
   const [url, setUrl] = useState("https://www.google.com/")
   const [loading, setLoading] = useState(false)
   const [ready, setReady] = useState(false)
   const [picked, setPicked] = useState<Picked | null>(null)
   const [logs, setLogs] = useState<LogLine[]>([])
   const [failure, setFailure] = useState<string | null>(null)
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [recordNote, setRecordNote] = useState<string | null>(null)
+  const [recordedCount, setRecordedCount] = useState(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem("ocstudio.recordedScenario") || "[]")
+      return Array.isArray(parsed) ? parsed.length : 0
+    } catch {
+      return 0
+    }
+  })
+  const [history, setHistory] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem("ocstudio.previewHistory") || "[]")
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string").slice(0, 12) : []
+    } catch {
+      return []
+    }
+  })
   // The browser build has no webview events, so the iframe reports its own load state.
   const [frame, setFrame] = useState<"idle" | "ready" | "error">("idle")
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<Harness | null>(null)
+  const isElectron = typeof window !== "undefined" && Boolean(window.studio)
 
   useEffect(() => {
     setFrame("idle")
   }, [url])
-  const host = useRef<HTMLDivElement>(null)
-  const view = useRef<Harness | null>(null)
-  const isElectron = typeof window !== "undefined" && Boolean(window.studio)
+
+  // Remember opened pages and keep live-reloading local dev servers if asked.
+  useEffect(() => {
+    const clean = url.trim()
+    if (!/^https?:\/\//i.test(clean)) return
+    setHistory((current) => {
+      const next = [clean, ...current.filter((item) => item !== clean)].slice(0, 12)
+      try {
+        window.localStorage.setItem("ocstudio.previewHistory", JSON.stringify(next))
+      } catch {
+        /* private mode */
+      }
+      return next
+    })
+  }, [url])
+
+  useEffect(() => {
+    if (!autoRefresh || !isElectron) return
+    const timer = window.setInterval(() => {
+      try {
+        view.current?.reload()
+      } catch {
+        /* the page is not ready yet */
+      }
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [autoRefresh, isElectron, url])
+
+  const links = useMemo(() => {
+    const found: string[] = []
+    const messages = studio?.messages ?? []
+    for (const message of messages.slice(-60)) {
+      const text =
+        message.type === "user"
+          ? message.text ?? ""
+          : (message.content ?? [])
+              .filter((part) => part.type === "text" && part.text)
+              .map((part) => part.text ?? "")
+              .join("\n")
+      for (const match of text.matchAll(/https?:\/\/[^\s)<>"']+/g)) {
+        const link = match[0].replace(/[.,;:]+$/, "")
+        if (!found.includes(link)) found.push(link)
+      }
+    }
+    return found.slice(0, 12)
+  }, [studio?.messages])
 
   // The guest is created imperatively: <webview> is not part of React's JSX types.
   useEffect(() => {
@@ -89,6 +225,8 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
 
     const element = document.createElement("webview") as unknown as Harness
     element.setAttribute("src", url)
+    // Preview pages live in their own profile and never share cookies with the app.
+    element.setAttribute("partition", "persist:studio-preview")
     element.style.cssText = "display:flex;width:100%;height:100%;border:0;background:#0b0910"
     container.replaceChildren(element as unknown as Node)
     view.current = element
@@ -219,7 +357,70 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
           <MousePointerClick size={12} />
           {t("выбрать элемент")}
         </button>
+
+        {isElectron && (
+          <>
+            <button
+              type="button"
+              onClick={async () => {
+                const guest = view.current
+                if (!guest) return
+                try {
+                  if (!recording) {
+                    await guest.executeJavaScript(RECORD_START)
+                    setRecording(true)
+                    setRecordNote(t("Запись идёт: кликай и вводи текст на странице"))
+                  } else {
+                    const steps = (await guest.executeJavaScript(RECORD_STOP)) as RecordedStep[]
+                    const list = Array.isArray(steps) ? steps : []
+                    try {
+                      window.localStorage.setItem("ocstudio.recordedScenario", JSON.stringify(list))
+                    } catch {
+                      /* private mode */
+                    }
+                    setRecordedCount(list.length)
+                    setRecording(false)
+                    setRecordNote(t("Записано шагов: {n}", { n: list.length }))
+                  }
+                } catch (cause) {
+                  setRecording(false)
+                  setRecordNote(cause instanceof Error ? cause.message : t("Не удалось записать сценарий"))
+                }
+              }}
+              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] transition-colors ${
+                recording
+                  ? "border-bad/50 bg-bad/15 text-bad"
+                  : "border-line bg-white/[0.04] text-muted hover:border-white/25 hover:text-text"
+              }`}
+            >
+              {recording ? t("Стоп запись") : t("Записать")}
+            </button>
+            <button
+              type="button"
+              disabled={recordedCount === 0}
+              onClick={async () => {
+                const guest = view.current
+                if (!guest) return
+                try {
+                  const raw = JSON.parse(window.localStorage.getItem("ocstudio.recordedScenario") || "[]") as RecordedStep[]
+                  if (!Array.isArray(raw) || raw.length === 0) return
+                  const done = (await guest.executeJavaScript(replayScript(raw))) as number
+                  setRecordNote(t("Повторено шагов: {n}", { n: Number(done) || 0 }))
+                } catch (cause) {
+                  setRecordNote(cause instanceof Error ? cause.message : t("Не удалось повторить сценарий"))
+                }
+              }}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 text-[11.5px] text-muted transition-colors hover:border-white/25 hover:text-text disabled:opacity-40"
+            >
+              {t("Повторить")}{recordedCount > 0 ? ` (${recordedCount})` : ""}
+            </button>
+          </>
+        )}
       </section>
+
+      {recordNote && (
+        <div className="rounded-xl border border-line bg-white/[0.03] px-3 py-2 text-[11px] text-muted">{recordNote}</div>
+      )}
 
       <div className="flex min-h-0 flex-1 gap-3">
         <section className="glass relative min-h-0 flex-1 overflow-hidden rounded-2xl">
@@ -298,6 +499,56 @@ export function PreviewView({ onSendToAgent }: { onSendToAgent: (text: string) =
                   >
                     {t("сброс")}
                   </button>
+                </div>
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-[11px] text-muted">
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(event) => setAutoRefresh(event.target.checked)}
+                className="accent-[var(--color-accent)]"
+              />
+              {t("Автообновление каждые 3 секунды (для локального сайта)")}
+            </label>
+
+            {history.length > 0 && (
+              <div>
+                <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{t("Сохранённые страницы")}</div>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {history.slice(0, 8).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setUrl(item)}
+                      title={item}
+                      className={`max-w-full truncate rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                        url === item ? "border-accent/40 bg-accent/10 text-accent" : "border-line text-muted hover:text-text"
+                      }`}
+                    >
+                      {item.replace(/^https?:\/\//, "").slice(0, 42)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {links.length > 0 && (
+              <div>
+                <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-faint">{t("Ссылки из чата")}</div>
+                <div className="mt-1.5 flex flex-col gap-1">
+                  {links.slice(0, 8).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setUrl(item)}
+                      title={item}
+                      className="truncate rounded-md border border-line px-2 py-1 text-left font-mono text-[10px] text-muted transition-colors hover:border-white/25 hover:text-text"
+                    >
+                      {item.replace(/^https?:\/\//, "")}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

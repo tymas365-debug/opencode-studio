@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import http from "node:http"
+import os from "node:os"
 import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { opencodeProxy } from "./opencode-proxy.mjs"
@@ -7,6 +8,7 @@ import { browserBridge, clearBridgeState, writeBridgeState } from "./browser-bri
 import { localApi, ensureService } from "./app-control.mjs"
 import { voiceApi } from "./voice.mjs"
 import { startScheduler } from "./schedule.mjs"
+import { readSettings, writeSettings } from "./settings.mjs"
 
 export const MIME = {  ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -103,31 +105,158 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
   // A per-run token stops other local processes and random web pages from driving
   // the bridge (browsers cannot read it because of the same-origin policy).
   const token = randomBytes(18).toString("hex")
-  const injectToken = (html) => html.replace("<head>", `<head><meta name="studio-token" content="${token}">`)
+  const LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"]
 
-  const guard = (req, res) => {
-    const target = new URL(req.url || "/", "http://local")
-    const protectedPath = target.pathname.startsWith("/local/") || target.pathname.startsWith("/oc/")
-    if (!protectedPath) return true
-    // <audio src> cannot send headers: generated WAV files stay tokenless, names are random.
-    if (target.pathname.startsWith("/local/voice/audio/")) return true
-    const provided = req.headers["x-studio-token"] || target.searchParams.get("token")
-    if (provided === token) return true
-    res.writeHead(401, { "content-type": "application/json; charset=utf-8" }).end(JSON.stringify({ error: "unauthorized" }))
-    return false
+  // Optional phone access: a separate listener on the local network with its own
+  // persistent token. Off by default; enabling it is an explicit choice.
+  const storedSettings = readSettings()
+  let remoteToken =
+    typeof storedSettings.remoteToken === "string" && storedSettings.remoteToken.length >= 16
+      ? storedSettings.remoteToken
+      : randomBytes(18).toString("hex")
+  if (remoteToken !== storedSettings.remoteToken) {
+    try {
+      writeSettings({ ...storedSettings, remoteToken })
+    } catch {
+      /* read-only settings folder */
+    }
+  }
+  let remoteEnabled = storedSettings.remoteEnabled === true
+  let remoteServer = null
+  let remotePort = null
+
+  const remoteUrls = () => {
+    if (!remoteEnabled || !remotePort) return []
+    const urls = []
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const item of list ?? []) {
+        if (item.family !== "IPv4" || item.internal) continue
+        urls.push(`http://${item.address}:${remotePort}/?token=${remoteToken}`)
+      }
+    }
+    return urls
   }
 
-  const sendHtml = (res, html) => {
+  const sendJson = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" })
+    res.end(JSON.stringify(body))
+  }
+
+  const makeHandler = (remote) => (req, res) => {
+    const target = new URL(req.url || "/", "http://local")
+    const pathname = target.pathname
+    if (!remote) {
+      // Only the local app talks to this server. Checking Host closes DNS rebinding
+      // from a random web page open in a browser on the same computer.
+      const hostHeader = String(req.headers.host || "").toLowerCase()
+      const hostName = hostHeader.replace(/:\d+$/, "").replace(/^\[|\]$/g, "")
+      if (hostHeader && !LOCAL_HOSTS.includes(hostName)) {
+        sendJson(res, 403, { error: "forbidden-host" })
+        return
+      }
+    }
+    if (remote) {
+      if (!remoteEnabled) {
+        sendJson(res, 404, { error: "remote-disabled" })
+        return
+      }
+      const protectedPath = pathname.startsWith("/local/") || pathname.startsWith("/oc/")
+      const isPage = pathname === "/" || pathname === "/index.html" || pathname === "/note"
+      if (protectedPath) {
+        if (pathname.startsWith("/local/voice/audio/")) {
+          /* generated WAV files stay tokenless, names are random */
+        } else {
+          const provided = req.headers["x-studio-token"] || target.searchParams.get("token")
+          if (provided !== remoteToken) {
+            sendJson(res, 401, { error: "unauthorized" })
+            return
+          }
+        }
+      } else if (isPage) {
+        if (target.searchParams.get("token") !== remoteToken) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" })
+          res.end("Open this page with the pairing link from Studio.")
+          return
+        }
+      }
+    } else if (pathname.startsWith("/local/") || pathname.startsWith("/oc/")) {
+      if (!pathname.startsWith("/local/voice/audio/")) {
+        const provided = req.headers["x-studio-token"] || target.searchParams.get("token")
+        if (provided !== token && provided !== remoteToken) {
+          sendJson(res, 401, { error: "unauthorized" })
+          return
+        }
+      }
+    }
+
+    if (!remote && pathname === "/local/remote/status" && req.method === "GET") {
+      sendJson(res, 200, { enabled: remoteEnabled && Boolean(remoteServer), port: remotePort, token: remoteToken, urls: remoteUrls() })
+      return
+    }
+    if (!remote && pathname === "/local/remote/toggle" && req.method === "POST") {
+      const chunks = []
+      req.on("data", (chunk) => chunks.push(chunk))
+      req.on("end", async () => {
+        let body = {}
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")
+        } catch {
+          body = {}
+        }
+        const next = Boolean(body.enabled)
+        remoteEnabled = next
+        try {
+          writeSettings({ ...readSettings(), remoteEnabled: next, remoteToken })
+        } catch {
+          /* read-only settings folder */
+        }
+        if (next) {
+          const started = await startRemote()
+          if (!started.ok) {
+            remoteEnabled = false
+            sendJson(res, 200, { enabled: false, error: started.error || "remote-failed", port: null, token: remoteToken, urls: [] })
+            return
+          }
+        } else {
+          await stopRemote()
+        }
+        sendJson(res, 200, { enabled: remoteEnabled && Boolean(remoteServer), port: remotePort, token: remoteToken, urls: remoteUrls() })
+      })
+      return
+    }
+
+    if (pathname === "/note") {
+      res.writeHead(200, {
+        "content-type": MIME[".html"],
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'",
+      })
+      res.end(NOTE_HTML)
+      return
+    }
+    voice(req, res, () => {
+      browser(req, res, () => {
+        local(req, res, () => {
+          bridge(req, res, () => serveStatic(req, res, remote))
+        })
+      })
+    })
+  }
+
+  const injectToken = (html, value) => html.replace("<head>", `<head><meta name="studio-token" content="${value}">`)
+
+  const sendHtml = (res, html, remote) => {
     res.writeHead(200, {
       "content-type": MIME[".html"],
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
     })
-    res.end(injectToken(html))
+    res.end(injectToken(html, remote ? remoteToken : token))
   }
 
-  const serveStatic = (req, res) => {
+  const serveStatic = (req, res, remote = false) => {
     const url = decodeURIComponent((req.url || "/").split("?")[0])
     const filePath = path.join(root, url === "/" ? "index.html" : url)
     if (!filePath.startsWith(root)) {
@@ -141,12 +270,12 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
             res.writeHead(404).end("Not found")
             return
           }
-          sendHtml(res, html.toString("utf8"))
+          sendHtml(res, html.toString("utf8"), remote)
         })
         return
       }
       if (path.extname(filePath) === ".html") {
-        sendHtml(res, data.toString("utf8"))
+        sendHtml(res, data.toString("utf8"), remote)
         return
       }
       res.writeHead(200, {
@@ -157,25 +286,31 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
     })
   }
 
-  const server = http.createServer((req, res) => {
-    if (!guard(req, res)) return
-    if ((req.url || "/").split("?")[0] === "/note") {
-      res.writeHead(200, {
-        "content-type": MIME[".html"],
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-      })
-      res.end(NOTE_HTML)
-      return
-    }
-    voice(req, res, () => {
-      browser(req, res, () => {
-        local(req, res, () => {
-          bridge(req, res, () => serveStatic(req, res))
-        })
+  function startRemote() {
+    return new Promise((resolve) => {
+      if (remoteServer) return resolve({ ok: true, port: remotePort })
+      const candidate = Number(process.env.STUDIO_REMOTE_PORT) || 5274
+      const srv = http.createServer(makeHandler(true))
+      srv.once("error", () => resolve({ ok: false, error: "port-busy" }))
+      srv.listen(candidate, "0.0.0.0", () => {
+        remoteServer = srv
+        remotePort = candidate
+        resolve({ ok: true, port: candidate })
       })
     })
-  })
+  }
+
+  function stopRemote() {
+    return new Promise((resolve) => {
+      const srv = remoteServer
+      remoteServer = null
+      remotePort = null
+      if (!srv) return resolve()
+      srv.close(() => resolve())
+    })
+  }
+
+  const server = http.createServer(makeHandler(false))
 
   return {
     server,
@@ -203,12 +338,14 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
               })
               .catch(() => undefined)
           }
+          if (remoteEnabled) void startRemote()
           resolve({ port: actual, url: actualUrl })
         })
       }),
     close: () => new Promise((resolve) => {
       stopSchedule()
       clearBridgeState()
+      void stopRemote()
       server.close(() => resolve())
     }),
   }

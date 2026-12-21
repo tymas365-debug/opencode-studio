@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { Archive, FileInput, ShieldQuestion, TriangleAlert, X, Sparkles } from "lucide-react"
+import { Archive, Clock, FileInput, ShieldQuestion, TriangleAlert, X, Sparkles } from "lucide-react"
 import { Aurora } from "./components/Aurora"
 import { Header } from "./components/Header"
 import { Rail, type ViewID } from "./components/Rail"
@@ -24,6 +24,7 @@ import { SkillsView } from "./views/SkillsView"
 import { UsageView } from "./views/UsageView"
 import { GithubView } from "./views/GithubView"
 import { PreviewView } from "./views/PreviewView"
+import { InboxView } from "./views/InboxView"
 import type { SkillInfo } from "./lib/types"
 import { queueSkill } from "./lib/skillQueue"
 import { queueCompose } from "./lib/composeQueue"
@@ -39,10 +40,18 @@ import { NotePad } from "./components/NotePad"
 import { ApplyCopyDialog } from "./components/ApplyCopyDialog"
 import { hasPricing } from "./lib/cost"
 import { useAttention } from "./hooks/useAttention"
+import { BROADCAST_KEY, readFlag, writeFlag } from "./lib/notify"
 
 
 // Built per render: the language switch re-renders the tree without a reload.
 const headers = (): Record<ViewIdKey, { index: string; eyebrow: string; title: string; subtitle: string; placeholder: string }> => ({
+  inbox: {
+    index: "// 00",
+    eyebrow: t("ждут ответа"),
+    title: t("Ждут ответа"),
+    subtitle: t("Разрешения, вопросы агента, завершённые ходы и остановленные цели — всё в одном месте."),
+    placeholder: t("Фильтр"),
+  },
   chats: {
     index: "// 01",
     eyebrow: t("чаты"),
@@ -205,6 +214,12 @@ export default function App() {
 
   useEffect(() => {
     if (autoPicked.current || studio.activeID) return
+    const requested = new URLSearchParams(window.location.search).get("session")
+    if (requested && studio.sessions.some((session) => session.id === requested)) {
+      autoPicked.current = true
+      studio.selectSession(requested)
+      return
+    }
     if (studio.sessions.length === 0) return
     autoPicked.current = true
     studio.selectSession(studio.sessions[0].id)
@@ -232,6 +247,27 @@ export default function App() {
     }
   }, [])
 
+  const [broadcast, setBroadcast] = useState(() => readFlag(BROADCAST_KEY, false))
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.key.toLowerCase() !== "b") return
+      event.preventDefault()
+      setBroadcast((value) => {
+        const next = !value
+        writeFlag(BROADCAST_KEY, next)
+        return next
+      })
+    }
+    const onBroadcast = (event: Event) => setBroadcast(Boolean((event as CustomEvent<{ on?: boolean }>).detail?.on))
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("studio:broadcast", onBroadcast)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("studio:broadcast", onBroadcast)
+    }
+  }, [])
+
   const header = headers()[view]
   const searchable = view === "chats" || view === "models" || view === "usage" || view === "skills"
   const openSession = (id: string) => {
@@ -245,7 +281,19 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex h-dvh overflow-hidden">
+    <div className="relative flex h-dvh overflow-hidden" data-broadcast={broadcast ? "1" : undefined}>
+      {broadcast && (
+        <button
+          type="button"
+          onClick={() => {
+            setBroadcast(false)
+            writeFlag(BROADCAST_KEY, false)
+          }}
+          className="fixed right-4 top-4 z-[70] rounded-lg border border-warn/40 bg-[#1a1408]/95 px-3 py-1.5 font-mono text-[10.5px] text-warn shadow-xl backdrop-blur"
+        >
+          {t("Режим трансляции: тексты скрыты · Ctrl+Shift+B")}
+        </button>
+      )}
       <a
         href="#view"
         className="sr-only rounded-lg border border-line bg-[#12101a] px-3 py-2 text-[12px] text-text focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[95]"
@@ -256,7 +304,7 @@ export default function App() {
       <Aurora />
       {theme === "newyear" && <Snow />}
       {theme === "newyear" && <SnowTops />}
-      <Rail view={view} connection={studio.connection} pending={studio.permissions.length} working={studio.working} onChange={setView} />
+      <Rail view={view} connection={studio.connection} pending={studio.permissions.length + studio.forms.length} working={studio.working} onChange={setView} />
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <div>
@@ -309,6 +357,24 @@ export default function App() {
               className="shrink-0 rounded-md border border-bad/40 bg-bad/10 px-2 py-1 text-[11px] transition-colors hover:bg-bad/20"
             >
               {t(" Запустить сервис ")}</button>
+          </div>
+        )}
+
+        {studio.autoResume && (
+          <div className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.08] px-3.5 py-2.5 text-[12px] text-warn xl:mx-8">
+            <Clock size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              {t("Лимит исчерпан — задача продолжится автоматически в {time}.", {
+                time: new Date(studio.autoResume.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={studio.cancelAutoResume}
+              className="shrink-0 rounded-md border border-warn/40 px-2 py-1 text-[11px] transition-colors hover:bg-warn/15"
+            >
+              {t("Отменить автопродолжение")}
+            </button>
           </div>
         )}
 
@@ -409,6 +475,7 @@ export default function App() {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="flex min-h-0 flex-1 flex-col outline-none"
           >
+            {view === "inbox" && <InboxView studio={studio} onOpen={openSession} />}
             {view === "chats" && <ChatsView
               studio={studio}
               query={query}
@@ -449,6 +516,7 @@ export default function App() {
             )}
             {view === "preview" && (
               <PreviewView
+                studio={studio}
                 onSendToAgent={(text) => {
                   queueCompose(text)
                   setView("chats")
