@@ -3,7 +3,8 @@ import http from "node:http"
 import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { opencodeProxy } from "./opencode-proxy.mjs"
-import { localApi } from "./app-control.mjs"
+import { browserBridge, clearBridgeState, writeBridgeState } from "./browser-bridge.mjs"
+import { localApi, ensureService } from "./app-control.mjs"
 import { voiceApi } from "./voice.mjs"
 import { startScheduler } from "./schedule.mjs"
 
@@ -95,6 +96,7 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
   const bridge = opencodeProxy()
   const local = localApi()
   const voice = voiceApi()
+  const browser = browserBridge()
   // Recurring tasks belong to the app, not to a window: one timer per process.
   const stopSchedule = startScheduler()
 
@@ -167,8 +169,10 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
       return
     }
     voice(req, res, () => {
-      local(req, res, () => {
-        bridge(req, res, () => serveStatic(req, res))
+      browser(req, res, () => {
+        local(req, res, () => {
+          bridge(req, res, () => serveStatic(req, res))
+        })
       })
     })
   })
@@ -183,11 +187,28 @@ export function createStudioServer({ root, host = "0.0.0.0", port = 5273 } = {})
           server.removeListener("error", onError)
           const address = server.address()
           const actual = typeof address === "object" && address ? address.port : port
-          resolve({ port: actual, url: `http://${host === "0.0.0.0" ? "localhost" : host}:${actual}` })
+          const actualUrl = `http://${host === "0.0.0.0" ? "localhost" : host}:${actual}`
+          // The agent's plugin reads this file to find the window it may drive.
+          try {
+            writeBridgeState(actualUrl, token)
+          } catch {
+            /* a read-only data folder only disables agent control of the pane */
+          }
+          // Start the OpenCode background service headless as soon as Studio is
+          // up: the app must work without the official desktop window running.
+          if (process.env.STUDIO_AUTOSTART !== "0") {
+            void ensureService()
+              .then((result) => {
+                if (result.started) console.log(`OpenCode service started (pid ${result.pid ?? "?"})`)
+              })
+              .catch(() => undefined)
+          }
+          resolve({ port: actual, url: actualUrl })
         })
       }),
     close: () => new Promise((resolve) => {
       stopSchedule()
+      clearBridgeState()
       server.close(() => resolve())
     }),
   }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Columns2, Columns3, FileDiff as FileDiffIcon, Minimize2, MoreHorizontal, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
+import { Columns2, Columns3, FileDiff as FileDiffIcon, Globe, Minimize2, MoreHorizontal, RefreshCw, ShieldQuestion, Sparkles, Target, Terminal, Volume2 } from "lucide-react"
 import type { Studio } from "../hooks/useStudio"
 import type { AssistantPart, MessageInfo, ModelRef, SessionInfo } from "../lib/types"
 import { Composer } from "../components/Composer"
+import { BrowserPane } from "../components/BrowserPane"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { ConsolePanel } from "../components/ConsolePanel"
 import { DiffDrawer } from "../components/DiffDrawer"
@@ -22,6 +23,7 @@ import { compact, relativeTime, elapsed } from "../lib/format"
 import { modelLabel } from "../lib/modelLabel"
 import { setSplitPane } from "../lib/activePane"
 import { setSplit, useSplit } from "../lib/split"
+import { closeBrowser, setBrowserOpen, useBrowserPanel } from "../lib/browserPanel"
 import { hasPricing } from "../lib/cost"
 import { useTicker } from "../hooks/useTicker"
 import { queueCompose } from "../lib/composeQueue"
@@ -67,6 +69,7 @@ export function ChatsView({
   const [expandedResources, setExpandedResources] = useState<Record<string, boolean>>({})
   const splitID = useSplit()
   const composerRef = useRef<HTMLDivElement>(null)
+  const browser = useBrowserPanel()
   const voice = useVoice()
   const { auto: voiceAuto, speak: voiceSpeak } = voice
   const spokenTurn = useRef<string | null>(null)
@@ -274,6 +277,12 @@ export function ChatsView({
 
   const splitSession = splitID ? studio.sessions.find((session) => session.id === splitID) ?? null : null
 
+  // The browser pane and the second session want the same room; a page the
+  // person asked for wins, so the split steps aside instead of hiding the page.
+  useEffect(() => {
+    if (browser.open && splitID) setSplit(null)
+  }, [browser.open, splitID])
+
   useEffect(() => {
     setSplitPane(splitID)
     return () => setSplitPane(null)
@@ -449,6 +458,22 @@ export function ChatsView({
             <span className="hidden sm:inline">{t("диф")}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setBrowserOpen(!browser.open)}
+            title={browser.open ? t("Скрыть браузер") : t("Встроенный браузер")}
+            aria-label={browser.open ? t("Скрыть браузер") : t("Встроенный браузер")}
+            aria-pressed={browser.open}
+            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] transition-colors ${
+              browser.open
+                ? "border-accent/35 bg-accent/10 text-accent hover:bg-accent/15"
+                : "border-line bg-white/[0.03] text-muted hover:border-white/25 hover:text-text"
+            }`}
+          >
+            <Globe size={13} />
+            <span className="hidden sm:inline">{t("браузер")}</span>
+          </button>
+
           <div className="relative" ref={moreRef}>
             <button
               type="button"
@@ -585,7 +610,7 @@ export function ChatsView({
               </h2>
               <p className="mt-1.5 max-w-[42ch] text-[12.5px] leading-relaxed text-muted">
                 {offline
-                  ? t("Открой приложение OpenCode — оно поднимает фоновый сервис. Соединение восстановится само.")
+                  ? t("Studio поднимает сервис OpenCode сама. Если он не отвечает, проверь, что OpenCode установлен.")
                   : t("Сообщение уходит в сессию OpenCode и возвращается сюда же: текст, инструменты, токены.")}
               </p>
               {!offline && (
@@ -831,15 +856,18 @@ export function ChatsView({
       )}
       </div>
 
-      {!splitSession && (
-        <Inspector
-          session={studio.activeSession}
-          models={studio.models}
-          fallbackModel={model}
-          contextUsed={contextUsed}
-          status={studio.status}
-        />
-      )}
+      {!splitSession &&
+        (browser.open ? (
+          <BrowserPane onClose={closeBrowser} />
+        ) : (
+          <Inspector
+            session={studio.activeSession}
+            models={studio.models}
+            fallbackModel={model}
+            contextUsed={contextUsed}
+            status={studio.status}
+          />
+        ))}
 
       <GoalDialog
         open={goalOpen}

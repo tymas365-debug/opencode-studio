@@ -49,5 +49,7 @@ export declare function ensureService(): Promise<{
   reason: string
   pid?: number
   hint?: string
+  cli?: string
+  version?: string | null
 }>
 export declare function localApi(): (req: import("node:http").IncomingMessage, res: ServerResponse, next: () => void) => void

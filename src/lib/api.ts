@@ -236,30 +236,66 @@ export interface EventHandlers {
   onStatus: (status: "open" | "retry" | "closed") => void
 }
 
-/** One shared SSE stream; EventSource handles reconnection for us. */
+/** One shared SSE stream with its own reconnection.
+ *
+ * A browser EventSource gives up for good when the first answer is not 200
+ * (for example 503 while Studio has only just started the OpenCode service).
+ * The stream would stay dead and the UI would never hear a finished turn, so
+ * every error closes the old connection and opens a new one with a short
+ * backoff until the service answers.
+ */
 export function subscribeEvents({ onEvent, onStatus }: EventHandlers) {
-  const token = studioToken()
-  const source = new EventSource(`${BASE}/api/event${token ? `?token=${encodeURIComponent(token)}` : ""}`)
+  let source: EventSource | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
   let closed = false
+  let attempt = 0
 
-  source.onopen = () => {
-    if (!closed) onStatus("open")
+  const scheduleRetry = () => {
+    if (closed || retryTimer !== null) return
+    onStatus("retry")
+    attempt += 1
+    const delay = Math.min(5000, 400 * 2 ** Math.min(attempt - 1, 4))
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      connect()
+    }, delay)
   }
-  source.onerror = () => {
-    if (!closed) onStatus(source.readyState === EventSource.CLOSED ? "closed" : "retry")
-  }
-  source.onmessage = (message) => {
-    if (!message.data) return
-    try {
-      const parsed = JSON.parse(message.data)
-      if (parsed?.type) onEvent({ type: parsed.type, data: parsed.data ?? {}, created: parsed.created })
-    } catch {
-      /* ignore malformed frame */
+
+  const connect = () => {
+    if (closed) return
+    const token = studioToken()
+    const current = new EventSource(`${BASE}/api/event${token ? `?token=${encodeURIComponent(token)}` : ""}`)
+    source = current
+    current.onopen = () => {
+      if (closed || source !== current) return
+      attempt = 0
+      onStatus("open")
+    }
+    current.onerror = () => {
+      if (closed || source !== current) return
+      // Close explicitly: otherwise the browser's own retry and ours race.
+      current.close()
+      source = null
+      scheduleRetry()
+    }
+    current.onmessage = (message) => {
+      if (closed || source !== current || !message.data) return
+      try {
+        const parsed = JSON.parse(message.data)
+        if (parsed?.type) onEvent({ type: parsed.type, data: parsed.data ?? {}, created: parsed.created })
+      } catch {
+        /* ignore malformed frame */
+      }
     }
   }
 
+  connect()
+
   return () => {
     closed = true
-    source.close()
+    if (retryTimer !== null) clearTimeout(retryTimer)
+    retryTimer = null
+    source?.close()
+    source = null
   }
 }

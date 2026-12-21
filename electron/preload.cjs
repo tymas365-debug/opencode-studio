@@ -19,5 +19,10 @@ contextBridge.exposeInMainWorld("studio", {
     ipcRenderer.on("studio:ptt", handler)
     return () => ipcRenderer.removeListener("studio:ptt", handler)
   },
+  onBrowserOpen: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on("studio:browser:open", handler)
+    return () => ipcRenderer.removeListener("studio:browser:open", handler)
+  },
   openNote: () => ipcRenderer.send("studio:note:open"),
 })

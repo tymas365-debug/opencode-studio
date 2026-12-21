@@ -43,12 +43,23 @@ export interface ToolPart {
   time?: { created: number; ran?: number; completed?: number }
 }
 
-export type ToolContent =
-  | { type: "text"; text?: string }
-  | { type: "file"; [key: string]: unknown }
+/** A file the service inlined into a tool result or a message (a screenshot, a clip). */
+export interface FilePart {
+  type: "file"
+  /** Data URI, link, or a reference the browser cannot draw (a bare path). */
+  uri?: string
+  url?: string
+  /** Inline bytes as base64 when the service sends them apart from the URI. */
+  data?: string
+  mime?: string
+  name?: string
+  filename?: string
+}
+
+export type ToolContent = { type: "text"; text?: string } | FilePart
 
 export interface AssistantPart {
-  type: "text" | "reasoning" | "tool"
+  type: "text" | "reasoning" | "tool" | "file"
   text?: string
   id?: string
   name?: string

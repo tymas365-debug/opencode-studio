@@ -227,6 +227,10 @@ export const EN: Record<string, string> = {
   "Отклонить": "Reject",
   "Открой приложение OpenCode — оно поднимает фоновый сервис. Соединение восстановится само.":
     "Open the OpenCode app — it starts the background service. The connection will recover by itself.",
+  "Studio поднимает сервис OpenCode сама. Если он не отвечает, проверь, что OpenCode установлен.":
+    "Studio starts the OpenCode service itself. If it does not respond, check that OpenCode is installed.",
+  "Studio поднимает его сама. Проверь, что OpenCode установлен, или нажми «Запустить сервис».":
+    "Studio starts it by itself. Check that OpenCode is installed, or press Start service.",
   "Открой приложение OpenCode — соединение вернётся само.": "Open the OpenCode app — the connection will come back by itself.",
   "Отмена": "Cancel",
   "отправить": "send",
@@ -326,6 +330,10 @@ export const EN: Record<string, string> = {
   "Сервис OpenCode": "OpenCode service",
   "Сервис OpenCode — отдельный процесс, поэтому окно можно свернуть или убрать целиком: сессии, инструменты и история продолжат работать здесь.":
     "The OpenCode service is a separate process, so the window can be minimized or hidden: sessions, tools and history keep working here.",
+  "Сервис OpenCode ещё не запущен — Studio поднимет его сама при старте.":
+    "The OpenCode service is not running yet — Studio will start it automatically.",
+  "OpenCode CLI не найден. Установи OpenCode для Windows — Studio запускает его фоновый сервис без окна.":
+    "OpenCode CLI was not found. Install OpenCode for Windows — Studio runs its background service without a window.",
   "Сервис OpenCode на связи": "OpenCode service is online",
   "Сервис OpenCode не отвечает": "OpenCode service is not responding",
   "Сервис OpenCode недоступен": "OpenCode service is unavailable",
@@ -691,6 +699,19 @@ export const EN: Record<string, string> = {
   "Вперёд": "Forward",
   "Адрес страницы": "Page address",
   "В браузере": "In the browser",
+  "браузер": "browser",
+  "Встроенный браузер": "Built-in browser",
+  "Закрыть браузер": "Close the browser",
+  "Скрыть браузер": "Hide the browser",
+  "Вкладки браузера": "Browser tabs",
+  "Новая вкладка": "New tab",
+  "Закрыть вкладку": "Close the tab",
+  "Адрес или поиск": "Address or search",
+  "Открыть в системном браузере": "Open in the system browser",
+  "Введи адрес — страница откроется здесь, а входы сохранятся.":
+    "Type an address - the page opens here and sign-ins are remembered.",
+  "ссылки из чата открываются этой панелью": "links from the chat open in this panel",
+  "агент тоже может открывать и читать страницы здесь": "the agent can open and read pages here too",
   "Кликни по элементу на странице": "Click an element on the page",
   "Выбор элемента доступен в установленном приложении": "Element picking works in the desktop app",
   "выбрать элемент": "pick element",
@@ -813,6 +834,10 @@ export const EN: Record<string, string> = {
   "Изображение": "Image",
   "Предыдущее изображение": "Previous image",
   "Следующее изображение": "Next image",
+  "Видео": "Video",
+  "Аудио": "Audio",
+  "Скачать": "Download",
+  "вложения": "attachments",
   "Да": "Yes",
   "Нет": "No",
   // ---- isolated copies for a run -----------------------------------------

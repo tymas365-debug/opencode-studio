@@ -1,11 +1,12 @@
 import { memo, useMemo, useState } from "react"
-import { Check, Copy, Cpu, FileText, Quote, Sparkles, Square, TriangleAlert, UserRound, Volume2 } from "lucide-react"
+import { Check, Copy, Cpu, Quote, Sparkles, Square, TriangleAlert, UserRound, Volume2 } from "lucide-react"
 import { clock, money, speechText } from "../lib/format"
+import { mediaFromContent, mediaFromFile, mediaFromFiles, type MediaItem, type MediaSource } from "../lib/media"
 import { useVoice } from "../lib/voice"
 import type { AssistantPart, FormAnswersCard, LiveMessage, MessageInfo, ModelInfo } from "../lib/types"
 import { modelLabel } from "../lib/modelLabel"
 import { ActivityMenu, ThoughtChip, ToolDetail, type RenderTool } from "./Activity"
-import { ImageLightbox } from "./ImageLightbox"
+import { MediaStrip } from "./MediaStrip"
 import { Markdown } from "./Markdown"
 import { queueCompose } from "../lib/composeQueue"
 import { t, useLang } from "../lib/i18n"
@@ -15,6 +16,7 @@ type Part =
   | { kind: "text"; key: string; text: string }
   | { kind: "reasoning"; key: string; text: string }
   | { kind: "tool"; key: string; tool: RenderTool }
+  | { kind: "media"; key: string; media: MediaItem[] }
 
 function partsFromMessage(message: MessageInfo): Part[] {
   const parts: Part[] = []
@@ -25,6 +27,9 @@ function partsFromMessage(message: MessageInfo): Part[] {
       parts.push({ kind: "text", key: `${prefix}:t${index}`, text: item.text })
     } else if (item.type === "reasoning" && item.text) {
       parts.push({ kind: "reasoning", key: `${prefix}:r${index}`, text: item.text })
+    } else if (item.type === "file") {
+      const file = mediaFromFile(item as MediaSource)
+      if (file) parts.push({ kind: "media", key: `${prefix}:f${index}`, media: [file] })
     } else if (item.type === "tool" && item.id) {
       const state = item.state ?? { status: "completed" as const }
       parts.push({
@@ -40,6 +45,9 @@ function partsFromMessage(message: MessageInfo): Part[] {
           time: (item as { time?: RenderTool["time"] }).time,
         },
       })
+      // Screenshots and recordings a tool produced belong right under its call.
+      const media = mediaFromContent(state.content)
+      if (media.length) parts.push({ kind: "media", key: `${prefix}:m${item.id}`, media })
     }
   }
   return parts
@@ -56,7 +64,11 @@ function partsFromLive(live: LiveMessage): Part[] {
       if (text) parts.push({ kind: "text", key, text })
     } else if (key.startsWith("x")) {
       const tool = live.tools.find((item) => `x${item.id}` === key)
-      if (tool) parts.push({ kind: "tool", key, tool: tool as RenderTool })
+      if (tool) {
+        parts.push({ kind: "tool", key, tool: tool as RenderTool })
+        const media = mediaFromContent(tool.content)
+        if (media.length) parts.push({ kind: "media", key: `m${tool.id}`, media })
+      }
     }
   }
   // Events that arrive without a sequence entry still deserve to be shown.
@@ -64,7 +76,10 @@ function partsFromLive(live: LiveMessage): Part[] {
     if (!parts.some((part) => part.key === `t${ordinal}`)) parts.push({ kind: "text", key: `t${ordinal}`, text })
   }
   for (const tool of live.tools) {
-    if (!parts.some((part) => part.key === `x${tool.id}`)) parts.push({ kind: "tool", key: `x${tool.id}`, tool })
+    if (parts.some((part) => part.key === `x${tool.id}`)) continue
+    parts.push({ kind: "tool", key: `x${tool.id}`, tool })
+    const media = mediaFromContent(tool.content)
+    if (media.length) parts.push({ kind: "media", key: `m${tool.id}`, media })
   }
   return parts
 }
@@ -146,6 +161,7 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
       | { kind: "text"; key: string; text: string }
       | { kind: "reasoning"; key: string; texts: string[] }
       | { kind: "tools"; key: string; tools: RenderTool[] }
+      | { kind: "media"; key: string; media: MediaItem[] }
     )[] = []
     let toolsPlaced = false
     let reasoningPlaced = false
@@ -158,6 +174,11 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
         if (reasoningPlaced) continue
         reasoningPlaced = true
         result.push({ kind: "reasoning", key: part.key, texts: reasoning })
+      } else if (part.kind === "media") {
+        // Several tools in a row each contribute files: one gallery reads better than a stack.
+        const last = result[result.length - 1]
+        if (last?.kind === "media") last.media.push(...part.media)
+        else result.push({ kind: "media", key: part.key, media: [...part.media] })
       } else {
         result.push({ kind: "text", key: part.key, text: part.text })
       }
@@ -171,6 +192,13 @@ function SegmentList({ parts, streaming }: { parts: Part[]; streaming: boolean }
         {segments.map((segment, index) => {
           if (segment.kind === "tools") {
             return <ActivityMenu key={segment.key} tools={segment.tools} onOpen={setDetail} streaming={streaming} />
+          }
+          if (segment.kind === "media") {
+            return (
+              <div key={segment.key} className="w-full">
+                <MediaStrip media={segment.media} />
+              </div>
+            )
           }
           if (segment.kind === "reasoning") {
             return (
@@ -272,7 +300,6 @@ function AssistantFrame({
 
 function MessageItemInner({ message, models }: { message: MessageInfo; models?: ModelInfo[] }) {
   useLang()
-  const [preview, setPreview] = useState<number | null>(null)
   const modelName = modelLabel(models ?? [], message.model) || message.model?.id
   if (message.type === "user") {
     const card = message.metadata?.formAnswers as FormAnswersCard | undefined
@@ -301,70 +328,23 @@ function MessageItemInner({ message, models }: { message: MessageInfo; models?: 
         </div>
       )
     }
-    const files = Array.isArray(message.files) ? message.files : []
-    const source = (file: NonNullable<MessageInfo["files"]>[number]): string => {
-      if (file.uri) return file.uri
-      if (file.url) return file.url
-      if (file.data) return `data:${file.mime ?? "application/octet-stream"};base64,${file.data}`
-      return ""
-    }
-    const images = files.filter((file) => file.mime?.startsWith("image/") || source(file).startsWith("data:image/"))
-    const visual = images
-      .map((file) => ({ file, src: source(file) }))
-      .filter((item) => item.src)
-    const others = files.filter((file) => !images.includes(file))
+    const media = mediaFromFiles(Array.isArray(message.files) ? message.files : [])
     const text = message.text?.trim() ?? ""
     return (
-      <>
-        <div className="group/msg flex items-end justify-end gap-1.5">
-          <span className="flex items-center gap-1 pb-1 opacity-0 transition-opacity duration-200 group-hover/msg:opacity-100">
-            {text && <QuoteButton text={text} />}
-          </span>
-          <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-gradient-to-br from-accent/[0.19] to-accent-soft/[0.09] px-4 py-2.5 shadow-[0_10px_30px_-22px_rgba(255,61,110,0.9)]">
-            {visual.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-2">
-                {visual.map(({ file, src }, index) => (
-                  <button
-                    key={`${src.slice(0, 40)}-${index}`}
-                    type="button"
-                    onClick={() => setPreview(index)}
-                    aria-label={t("Открыть изображение")}
-                    title={t("Открыть изображение")}
-                    className="group/img cursor-zoom-in overflow-hidden rounded-lg border border-white/10 transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent/60"
-                  >
-                    <img
-                      src={src}
-                      alt={file.name ?? t("Картинка")}
-                      className="max-h-64 max-w-full object-contain"
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-            {others.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {others.map((file, index) => (
-                  <span
-                    key={`${file.name ?? index}`}
-                    className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-line bg-black/20 px-2 py-1 font-mono text-[10.5px] text-muted"
-                  >
-                    <FileText size={10} className="shrink-0" />
-                    <span className="truncate">{file.name ?? t("Файл")}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {text && <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-text">{text}</p>}
-            <div className="mt-1 text-right font-mono text-[10.5px] text-faint">{clock(message.time?.created)}</div>
-          </div>
+      <div className="group/msg flex items-end justify-end gap-1.5">
+        <span className="flex items-center gap-1 pb-1 opacity-0 transition-opacity duration-200 group-hover/msg:opacity-100">
+          {text && <QuoteButton text={text} />}
+        </span>
+        <div className="max-w-[82%] rounded-2xl rounded-br-md border border-white/10 bg-gradient-to-br from-accent/[0.19] to-accent-soft/[0.09] px-4 py-2.5 shadow-[0_10px_30px_-22px_rgba(255,61,110,0.9)]">
+          {media.length > 0 && (
+            <div className="mb-2">
+              <MediaStrip media={media} />
+            </div>
+          )}
+          {text && <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-text">{text}</p>}
+          <div className="mt-1 text-right font-mono text-[10.5px] text-faint">{clock(message.time?.created)}</div>
         </div>
-        <ImageLightbox
-          images={visual.map(({ file, src }) => ({ src, name: file.name }))}
-          index={preview}
-          onChange={setPreview}
-          onClose={() => setPreview(null)}
-        />
-      </>
+      </div>
     )
   }
 

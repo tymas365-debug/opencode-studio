@@ -19,7 +19,9 @@ import {
   Check,
 } from "lucide-react"
 import type { ToolContent } from "../lib/types"
+import { mediaFromContent } from "../lib/media"
 import { Dialog } from "./Menu"
+import { MediaStrip } from "./MediaStrip"
 import { t, plural } from "../lib/i18n"
 
 
@@ -65,8 +67,10 @@ export function toolMeta(name: string): { icon: ToolIcon; tone: string } {  cons
 export function toolOutput(tool: RenderTool): string {
   if (tool.error) return tool.error
   if (!tool.content?.length) return ""
+  // Files are drawn by the media strip, not printed as `[file]`.
   return tool.content
-    .map((part) => (part.type === "text" ? String((part as { text?: string }).text ?? "") : `[${part.type}]`))
+    .filter((part) => part.type === "text")
+    .map((part) => String((part as { text?: string }).text ?? ""))
     .join("\n")
     .trim()
 }
@@ -384,6 +388,7 @@ export function ThoughtChip({ texts, streaming }: { texts: string[]; streaming: 
 export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
   const body = tool ? toolOutput(tool) : ""
+  const media = tool ? mediaFromContent(tool.content) : []
   const duration = tool ? toolDuration(tool) : undefined
   const Icon = tool ? toolMeta(tool.name).icon : Wrench
 
@@ -462,9 +467,18 @@ export function ToolDetail({ tool, onClose }: { tool: RenderTool | null; onClose
             </div>
           )}
 
-          {!body && !tool.input && (
+          {!body && !tool.input && media.length === 0 && (
             <p className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
               <Braces size={11} /> {t(" данных нет ")}</p>
+          )}
+
+          {media.length > 0 && (
+            <div>
+              <div className="mb-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-faint">
+                {t("вложения")}
+              </div>
+              <MediaStrip media={media} />
+            </div>
           )}
         </div>
       )}

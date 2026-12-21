@@ -270,6 +270,8 @@ export function useStudio() {
   })
   const stateRef = useRef(state)
   stateRef.current = state
+  const activityRef = useRef(activity)
+  activityRef.current = activity
   const goalSending = useRef(new Set<string>())
   const goalCooldown = useRef(new Map<string, number>())
   /** Forms this studio answered itself, so the echo from the service is not repeated. */
@@ -496,6 +498,59 @@ export function useStudio() {
     }
   }, [patch])
 
+  /** Marks a session idle everywhere at once: activity, goal loop, active chat. */
+  const settleIdle = useCallback(
+    (sessionID: string, finishedAt = Date.now()) => {
+      trackActivity(sessionID, {
+        status: "idle",
+        tool: undefined,
+        toolStarted: undefined,
+        summary: undefined,
+        detail: undefined,
+        finished: finishedAt,
+      })
+      void continueGoal(sessionID, finishedAt)
+      if (activeRef.current === sessionID) {
+        resetLive()
+        patch({ status: "idle", live: null })
+        window.setTimeout(() => {
+          if (activeRef.current === sessionID) void loadMessages(sessionID)
+          void refreshSessions()
+        }, 150)
+      }
+    },
+    [continueGoal, loadMessages, patch, refreshSessions, resetLive, trackActivity],
+  )
+
+  /**
+   * The service stores when a session was busy and when it went idle. When the
+   * event stream missed the end of a turn (a reconnect, a restarted service),
+   * this check settles the spinner instead of leaving it busy forever.
+   */
+  const reconcileBusy = useCallback(async () => {
+    const now = Date.now()
+    const pending = Object.entries(activityRef.current).filter(
+      ([, entry]) =>
+        (entry.status === "busy" || entry.status === "retry") && now - entry.started >= 5000,
+    )
+    if (pending.length === 0) return
+    let sessions: SessionInfo[]
+    try {
+      sessions = await fetchAllSessions()
+    } catch {
+      return
+    }
+    const byId = new Map(sessions.map((session) => [session.id, session]))
+    for (const [sessionID] of pending) {
+      const session = byId.get(sessionID)
+      const busyAt = session?.time?.busy ?? 0
+      const idleAt = session?.time?.idle ?? 0
+      // A busy stamp newer than the idle stamp means the service is still working.
+      if (busyAt > 0 && busyAt > idleAt) continue
+      settleIdle(sessionID, idleAt || Date.now())
+    }
+  }, [settleIdle])
+
   const bootstrap = useCallback(async () => {
     patch({ connection: "connecting", notice: null })
 
@@ -593,7 +648,15 @@ export function useStudio() {
 
     const unsubscribe = subscribeEvents({
       onStatus: (status) => {
-        if (status === "open") patch({ connection: "online", notice: null })
+        if (status === "open") {
+          patch({ connection: "online", notice: null })
+          // The stream may have been away for a while: catch up on anything
+          // that finished while Studio was offline.
+          void refreshSessions()
+          const active = activeRef.current
+          if (active) void loadMessages(active)
+          void reconcileBusy()
+        }
         if (status === "retry") patch({ connection: "connecting" })
         if (status === "closed") patch({ connection: "offline" })
       },
@@ -643,16 +706,7 @@ export function useStudio() {
             case "session.execution.succeeded":
             case "session.execution.interrupted":
             case "session.idle": {
-              const finishedAt = Date.now()
-              trackActivity(sessionID, {
-                status: "idle",
-                tool: undefined,
-                toolStarted: undefined,
-                summary: undefined,
-                detail: undefined,
-                finished: finishedAt,
-              })
-              void continueGoal(sessionID, finishedAt)
+              settleIdle(sessionID, Date.now())
               break
             }
           }
@@ -661,6 +715,7 @@ export function useStudio() {
         switch (type) {
           case "server.connected":
             patch({ connection: "online", notice: null })
+            void reconcileBusy()
             return
           case "session.status": {
             const status = (data.status as { type?: string } | undefined)?.type
@@ -916,18 +971,6 @@ export function useStudio() {
             patch({ status: "busy" })
             return
           }
-          case "session.execution.succeeded":
-          case "session.execution.interrupted":
-          case "session.idle": {
-            const sessionID = data.sessionID as string
-            resetLive()
-            patch({ status: "idle", live: null })
-            window.setTimeout(() => {
-              if (activeRef.current === sessionID) void loadMessages(sessionID)
-              void refreshSessions()
-            }, 150)
-            return
-          }
         }
       },
     })
@@ -936,7 +979,20 @@ export function useStudio() {
       unsubscribe()
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current)
     }
-  }, [continueGoal, flushLive, loadMessages, patch, refreshSessions, trackActivity])
+  }, [flushLive, loadMessages, patch, reconcileBusy, refreshSessions, settleIdle, trackActivity])
+
+  const anyBusy = useMemo(
+    () => Object.values(activity).some((entry) => entry.status === "busy" || entry.status === "retry"),
+    [activity],
+  )
+
+  // While a turn is marked busy, ask the service's own timestamps now and then.
+  // A missed event must never leave the spinner turning forever.
+  useEffect(() => {
+    if (!anyBusy) return
+    const timer = window.setInterval(() => void reconcileBusy(), 3000)
+    return () => window.clearInterval(timer)
+  }, [anyBusy, reconcileBusy])
 
   // ---- actions ------------------------------------------------------------
   const selectSession = useCallback(
@@ -1264,6 +1320,7 @@ export function useStudio() {
           messages: current.messages.filter((message) => message.id !== optimistic.id),
           status: "idle",
         }))
+        trackActivity(sessionID, { status: "idle", tool: undefined, toolStarted: undefined, summary: undefined, detail: undefined, finished: Date.now() })
         setActionError(
           error instanceof ApiError
             ? t("{error} — текст вернулся в поле ввода", { error: error.message })

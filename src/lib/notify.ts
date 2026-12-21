@@ -19,6 +19,8 @@ interface StudioBridge {
   notify: (payload: NotifyPayload) => void
   setBadge: (count: number) => void
   onActivate: (callback: (payload: { sessionID?: string }) => void) => () => void
+  /** A page inside the browser pane asked for a new window: it becomes a tab. */
+  onBrowserOpen?: (callback: (payload: { url?: string }) => void) => () => void
 }
 
 declare global {

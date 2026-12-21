@@ -13,6 +13,7 @@ import { Snow } from "./components/Snow"
 import { SnowTops } from "./components/SnowTops"
 import { Onboarding } from "./components/Onboarding"
 import { local } from "./lib/local"
+import { startBrowserBridge } from "./lib/browserBridge"
 import { ChatsView } from "./views/ChatsView"
 import { ModelsView } from "./views/ModelsView"
 import { MachineView } from "./views/MachineView"
@@ -164,6 +165,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey)
   }, [])
 
+  // The agent's browser tools speak to this window; the stream must live as long
+  // as the app does, not only while the pane happens to be open.
+  useEffect(() => startBrowserBridge(), [])
+
   // The global dictation key is registered once, not when settings happen to be open.
   useEffect(() => {
     void applyPushToTalk(pushToTalkEnabled()).catch(() => undefined)
@@ -284,7 +289,7 @@ export default function App() {
           <div className="mx-6 mb-3 flex items-center gap-2.5 rounded-xl border border-bad/30 bg-bad/[0.07] px-3.5 py-2.5 text-[12px] text-bad xl:mx-8">
             <TriangleAlert size={14} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate">
-              {studio.notice || t("Сервис OpenCode недоступен.")} {t(" Открой приложение OpenCode — соединение вернётся само. ")}</span>
+              {studio.notice || t("Сервис OpenCode недоступен.")} {t(" Studio поднимает его сама. Проверь, что OpenCode установлен, или нажми «Запустить сервис». ")}</span>
             <button
               type="button"
               onClick={() => void studio.bootstrap()}

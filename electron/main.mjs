@@ -3,6 +3,12 @@ import net from "node:net"
 import fs from "node:fs"
 import path from "node:path"
 import { createStudioServer } from "../server/app.mjs"
+import { installBrowserPlugin } from "../server/browser-plugin.mjs"
+
+// Tests and support runs may keep a separate profile, so they never fight the
+// real window for the single-instance lock.
+if (process.env.STUDIO_USER_DATA) app.setPath("userData", process.env.STUDIO_USER_DATA)
+const hiddenWindow = process.env.STUDIO_HIDDEN === "1"
 
 const root = path.join(app.getAppPath(), "dist")
 let window = null
@@ -94,6 +100,24 @@ if (!app.requestSingleInstanceLock()) {
     })
     session.defaultSession.setPermissionCheckHandler((_contents, permission) => media.has(permission))
 
+    // The chat's browser pane keeps its own profile: sign-ins live there, apart
+    // from the app's page, and survive restarts.
+    try {
+      const browsing = session.fromPartition("persist:studio-browser")
+      const allowed = new Set(["media", "audioCapture", "videoCapture", "clipboard-sanitized-write", "fullscreen", "pointerLock"])
+      browsing.setPermissionRequestHandler((_contents, permission, callback) => callback(allowed.has(permission)))
+      browsing.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
+      // An honest Chrome user agent: login pages refuse anything that says Electron.
+      browsing.setUserAgent(
+        browsing
+          .getUserAgent()
+          .replace(/ (Electron|ai\.opencode\.desktop|OpenCode Studio)\/[\d.]+/g, "")
+          .replace(/\s{2,}/g, " "),
+      )
+    } catch {
+      /* an old Electron without partitions: the pane still works without them */
+    }
+
     ipcMain.on("studio:notify", (_event, payload = {}) => {
       if (!Notification.isSupported()) return
       try {
@@ -147,6 +171,10 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
 
+    // Install the agent's browser tools before the service starts, so a fresh
+    // service already sees the plugin.
+    const plugin = installBrowserPlugin()
+    if (plugin.error) console.error(`browser plugin: ${plugin.error}`)
     try {
       studio = await startServer()
     } catch (error) {
@@ -284,7 +312,9 @@ function createWindow(url) {  const saved = readBounds()
     },
   })
 
-  window.once("ready-to-show", () => window?.show())
+  window.once("ready-to-show", () => {
+    if (!hiddenWindow) window?.show()
+  })
   window.on("focus", () => window?.flashFrame(false))
   window.on("close", () => saveBounds(window))
   window.on("closed", () => {
@@ -300,6 +330,21 @@ function createWindow(url) {  const saved = readBounds()
     if (target.startsWith(url)) return
     event.preventDefault()
     void shell.openExternal(target)
+  })
+
+  // Pages of the chat's browser pane must not gain Node access, and a page that
+  // asks for a new window gets a tab in that same pane instead of a stray window.
+  window.webContents.on("will-attach-webview", (_event, preferences) => {
+    delete preferences.preload
+    preferences.nodeIntegration = false
+    preferences.contextIsolation = true
+    preferences.sandbox = true
+  })
+  window.webContents.on("did-attach-webview", (_event, guest) => {
+    guest.setWindowOpenHandler(({ url: target }) => {
+      if (/^https?:/i.test(target)) window?.webContents.send("studio:browser:open", { url: target })
+      return { action: "deny" }
+    })
   })
 
   void window.loadURL(url)

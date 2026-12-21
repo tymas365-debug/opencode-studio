@@ -99,60 +99,115 @@ function versionFromDirectory(name) {
   return match ? match[1] : null
 }
 
+function versionFromFile(directory) {
+  try {
+    const raw = fs.readFileSync(path.join(directory, "opencode-cli.version"), "utf8").trim()
+    const match = /^v?(\d+\.\d+\.\d+)/.exec(raw)
+    return match ? match[1] : null
+  } catch {
+    return null
+  }
+}
+
+function compareVersions(a, b) {
+  if (!a && !b) return 0
+  if (!a) return -1
+  if (!b) return 1
+  const left = String(a).split(".").map((part) => Number.parseInt(part, 10) || 0)
+  const right = String(b).split(".").map((part) => Number.parseInt(part, 10) || 0)
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0)
+    if (diff !== 0) return diff
+  }
+  return 0
+}
+
 let cliCache = { at: 0, value: null }
 const CLI_CACHE_MS = 30_000
 
 /**
  * Looks for the desktop CLI and, unlike a bare path, remembers where the version
- * came from. OpenCode installs the CLI into a versioned folder, so a desktop
- * update moves the binary and can leave Studio with a stale assumption.
+ * came from. OpenCode installs the CLI into a versioned folder, and newer desktop
+ * releases moved that folder from `ai.opencode.desktop` to `rune-opencode.*`;
+ * every known location is scanned and the newest version wins, so Studio never
+ * launches an outdated CLI against a newer service database.
  */
 export function cliDetails() {
   if (!isWindows) return { path: null, version: null, source: null }
   if (Date.now() - cliCache.at < CLI_CACHE_MS) return cliCache.value
 
-  const roots = [
-    path.join(process.env.APPDATA || "", "ai.opencode.desktop", "cli"),
-    path.join(process.env.LOCALAPPDATA || "", "Programs", "ai.opencode.desktop", "cli"),
-  ]
-  let found = null
+  const candidates = []
+  const seen = new Set()
+  const add = (file, version, source) => {
+    if (!file) return
+    let key
+    try {
+      key = path.resolve(file).toLowerCase()
+      if (seen.has(key)) return
+      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return
+    } catch {
+      return
+    }
+    seen.add(key)
+    candidates.push({ path: file, version: version || null, source })
+  }
+
+  const appData = process.env.APPDATA || ""
+  const localAppData = process.env.LOCALAPPDATA || ""
+  const roots = []
+  const addRoot = (root) => {
+    if (root && !roots.includes(root)) roots.push(root)
+  }
+  addRoot(path.join(appData, "rune-opencode.stable", "cli"))
+  addRoot(path.join(appData, "ai.opencode.desktop", "cli"))
+  addRoot(path.join(localAppData, "Programs", "ai.opencode.desktop", "cli"))
+  for (const base of [appData, localAppData]) {
+    try {
+      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^(rune-opencode|ai\.opencode)/i.test(entry.name)) continue
+        addRoot(path.join(base, entry.name, "cli"))
+      }
+    } catch {
+      /* unreadable profile folder */
+    }
+  }
+
   for (const root of roots) {
-    if (found || !root || !fs.existsSync(root)) continue
     let versions = []
     try {
       versions = fs
         .readdirSync(root, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => entry.name)
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
     } catch {
-      continue
+      /* not installed here */
     }
     for (const version of versions) {
-      const candidate = path.join(root, version, "opencode-cli.exe")
-      if (fs.existsSync(candidate)) {
-        found = { path: candidate, version: versionFromDirectory(version), source: "desktop" }
-        break
-      }
+      add(path.join(root, version, "opencode-cli.exe"), versionFromDirectory(version), "desktop")
+    }
+    add(path.join(root, "opencode-cli.exe"), versionFromFile(root), "desktop")
+    add(path.join(root, "opencode.exe"), versionFromFile(root), "desktop")
+  }
+
+  // The installer also keeps a loose copy next to the desktop executable.
+  for (const directory of [
+    path.join(localAppData, "Programs", "ai.opencode.desktop"),
+    path.join(localAppData, "Programs", "OpenCode"),
+  ]) {
+    add(path.join(directory, "opencode-cli.exe"), versionFromFile(directory), "desktop")
+    add(path.join(directory, "opencode.exe"), versionFromFile(directory), "desktop")
+  }
+
+  // CLI-only installs put the binary on PATH; the version is unknown there.
+  for (const directory of (process.env.PATH || "").split(path.delimiter)) {
+    if (!directory) continue
+    for (const name of ["opencode-cli.exe", "opencode.exe"]) {
+      add(path.join(directory, name), null, "path")
     }
   }
 
-  if (!found) {
-    // CLI-only installs put the binary on PATH; the version is unknown there.
-    for (const directory of (process.env.PATH || "").split(path.delimiter)) {
-      if (!directory) continue
-      for (const name of ["opencode-cli.exe", "opencode.exe"]) {
-        const candidate = path.join(directory, name)
-        if (fs.existsSync(candidate)) {
-          found = { path: candidate, version: null, source: "path" }
-          break
-        }
-      }
-      if (found) break
-    }
-  }
-
-  const value = found || { path: null, version: null, source: null }
+  candidates.sort((left, right) => compareVersions(right.version, left.version))
+  const value = candidates[0] || { path: null, version: null, source: null }
   cliCache = { at: Date.now(), value }
   return value
 }
@@ -175,7 +230,7 @@ export function environmentIssues({ cli, service, healthy }) {
       code: "cli-not-found",
       level: "error",
       message:
-        "OpenCode CLI не найден. Установи OpenCode для Windows — Studio запускает через него сервис.",
+        "OpenCode CLI не найден. Установи OpenCode для Windows — Studio запускает его фоновый сервис без окна.",
     })
   } else if (cli.version && service.version && cli.version !== service.version) {
     issues.push({
@@ -188,13 +243,13 @@ export function environmentIssues({ cli, service, healthy }) {
     issues.push({
       code: "service-not-registered",
       level: "warning",
-      message: "Сервис OpenCode не зарегистрирован. Запусти OpenCode один раз, чтобы он создал сервис.",
+      message: "Сервис OpenCode ещё не запущен — Studio поднимет его сама при старте.",
     })
   } else if (!healthy) {
     issues.push({
       code: "service-down",
       level: "error",
-      message: `Сервис ${service.url || ""} не отвечает. Кнопка «Запустить сервис» ниже поднимет его через CLI.`,
+      message: `Сервис ${service.url || ""} не отвечает. Studio поднимет его заново; кнопка «Запустить сервис» ниже делает это сразу.`,
     })
   }
   return issues
@@ -242,32 +297,147 @@ export function probeService(timeout = 2500) {
   })
 }
 
-export async function ensureService() {
-  if (await probeService()) return { started: false, reason: "already-running" }
+function processImageName(pid) {
+  if (!isWindows) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    execFile(
+      "tasklist",
+      ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+      { windowsHide: true, timeout: 4000 },
+      (error, stdout) => {
+        if (error) return resolve(null)
+        const match = /^"([^"]+)"/.exec(String(stdout || "").trim())
+        resolve(match ? match[1] : null)
+      },
+    )
+  })
+}
 
-  const cli = findCli()
-  if (!cli) {
-    return {
-      started: false,
-      reason: "cli-not-found",
-      hint: "Установи OpenCode для Windows: Studio поднимает сервис его CLI.",
-    }
+function portListenerPids(port) {
+  if (!isWindows || !port) return Promise.resolve([])
+  return new Promise((resolve) => {
+    execFile("netstat", ["-ano", "-p", "tcp"], { windowsHide: true, timeout: 5000 }, (error, stdout) => {
+      if (error) return resolve([])
+      const pids = new Set()
+      for (const line of String(stdout || "").split(/\r?\n/)) {
+        const parts = line.trim().split(/\s+/)
+        if (parts.length < 5) continue
+        if (!parts[1].endsWith(`:${port}`) || !/LISTEN/i.test(parts[3])) continue
+        if (/^\d+$/.test(parts[4]) && parts[4] !== "0") pids.add(Number(parts[4]))
+      }
+      resolve([...pids])
+    })
+  })
+}
+
+function killProcess(pid) {
+  return new Promise((resolve) => {
+    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () => resolve())
+  })
+}
+
+/** Stops an OpenCode service that is registered but no longer answers, so its
+ *  port is free for a fresh headless start. Never touches unrelated processes. */
+async function stopStaleService() {
+  if (!isWindows) return false
+  const service = readService(true)
+  const pids = new Set()
+  if (service?.pid) pids.add(service.pid)
+  try {
+    const port = new URL(service.url).port
+    for (const pid of await portListenerPids(port)) pids.add(pid)
+  } catch {
+    /* no usable registration */
   }
+  let stopped = false
+  for (const pid of pids) {
+    if (!pid || pid === process.pid) continue
+    const name = await processImageName(pid)
+    if (!name || !/^opencode(-cli)?\.exe$/i.test(name)) continue
+    await killProcess(pid)
+    stopped = true
+  }
+  if (stopped) await new Promise((resolve) => setTimeout(resolve, 600))
+  return stopped
+}
 
+function spawnService(cli) {
   const child = spawn(cli, ["serve", "--service"], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
     cwd: os.homedir(),
   })
+  let exited = false
+  child.once("exit", () => {
+    exited = true
+  })
+  child.once("error", () => {
+    exited = true
+  })
   child.unref()
 
-  const deadline = Date.now() + 15000
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    if (await probeService(1200)) return { started: true, reason: "spawned", pid: child.pid }
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 20000
+    const tick = async () => {
+      if (await probeService(1200)) return resolve({ ok: true, pid: child.pid })
+      if (exited) return resolve({ ok: false, pid: child.pid, reason: "exited" })
+      if (Date.now() >= deadline) return resolve({ ok: false, pid: child.pid, reason: "timeout" })
+      setTimeout(tick, 400)
+    }
+    void tick()
+  })
+}
+
+let ensureInFlight = null
+
+/**
+ * Makes sure the OpenCode background service is reachable, starting it from the
+ * newest installed CLI without any window when it is not. Concurrent callers
+ * (the app shell, the first UI bootstrap, the Settings button) share one run.
+ */
+export function ensureService() {
+  if (ensureInFlight) return ensureInFlight
+  ensureInFlight = doEnsureService().finally(() => {
+    ensureInFlight = null
+  })
+  return ensureInFlight
+}
+
+async function doEnsureService() {
+  if (await probeService()) {
+    const status = serviceStatus()
+    return { started: false, reason: "already-running", pid: status.pid, version: status.version }
   }
-  return { started: false, reason: "timeout", pid: child.pid }
+
+  const cli = cliDetails()
+  if (!cli.path) {
+    return {
+      started: false,
+      reason: "cli-not-found",
+      hint: "Установи OpenCode для Windows: Studio поднимает его фоновый сервис без окна.",
+    }
+  }
+
+  let attempt = await spawnService(cli.path)
+  if (attempt.ok) {
+    return { started: true, reason: "spawned", pid: attempt.pid, cli: cli.path, version: cli.version }
+  }
+
+  // A service from an older run may still hold its port without answering.
+  if (await stopStaleService()) {
+    attempt = await spawnService(cli.path)
+    if (attempt.ok) {
+      return { started: true, reason: "spawned-after-cleanup", pid: attempt.pid, cli: cli.path, version: cli.version }
+    }
+  }
+  return {
+    started: false,
+    reason: attempt.reason || "timeout",
+    pid: attempt.pid,
+    cli: cli.path,
+    version: cli.version,
+  }
 }
 
 // ---- usage history -------------------------------------------------------

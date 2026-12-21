@@ -56,7 +56,7 @@ export function opencodeProxy() {
     if (!service) {
       return json(res, 503, {
         error: "opencode-offline",
-        message: "Сервис OpenCode не найден. Запусти приложение OpenCode и обнови страницу.",
+        message: "Сервис OpenCode ещё не запущен. Studio поднимает его автоматически — подожди пару секунд и обнови.",
       })
     }
 

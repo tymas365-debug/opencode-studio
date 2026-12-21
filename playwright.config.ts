@@ -38,6 +38,8 @@ export default defineConfig({
       STUDIO_ADMIN_PIN: "test-4242",
       STUDIO_ADMIN_LOCK_MS: "2500",
       STUDIO_UPDATE_FEED: "",
+      // Tests must not start the real OpenCode service on the developer's machine.
+      STUDIO_AUTOSTART: "0",
       // Keep the run's spend history away from the real %APPDATA% of the machine.
       STUDIO_DATA_DIR: path.join(os.tmpdir(), "ocstudio-tests"),
       // The copies a run makes must not land in the real per-user folder either.

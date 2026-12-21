@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { MessageCircleQuestion, Send, X } from "lucide-react"
 import type { FormAnswer, FormField, FormInfo, FormOption, FormValue } from "../lib/types"
+import { openBrowser } from "../lib/browserPanel"
 import { t, useLang } from "../lib/i18n"
 
 function defaultValue(field: FormField): FormValue | undefined {
@@ -168,7 +169,15 @@ function Field({
       <div>
         {label}
         {description}
-        <a href={field.url} className="mt-1.5 inline-block text-[12px] text-accent underline-offset-2 hover:underline">
+        <a
+          href={field.url}
+          onClick={(event) => {
+            if (!/^https?:\/\//i.test(field.url)) return
+            event.preventDefault()
+            openBrowser(field.url)
+          }}
+          className="mt-1.5 inline-block text-[12px] text-accent underline-offset-2 hover:underline"
+        >
           {field.url}
         </a>
       </div>
